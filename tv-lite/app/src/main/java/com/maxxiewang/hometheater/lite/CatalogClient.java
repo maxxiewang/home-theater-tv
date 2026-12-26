@@ -34,12 +34,12 @@ final class CatalogClient {
         Category(String id,String name){this.id=id;this.name=name;}
     }
     static final class Film {
-        final Site site; final String id,title,pic,remarks,description,playFrom,playUrl,originalTitle,updated,category;
+        final Site site; final String id,title,pic,remarks,description,playFrom,playUrl,originalTitle,updated,category,year;
         Film(Site s,JSONObject o) {
             site=s;id=o.optString("vod_id");title=o.optString("vod_name","未命名");
             pic=resolve(s.api,o.optString("vod_pic"));
             remarks=o.optString("vod_remarks");description=o.optString("vod_content");
-            playFrom=o.optString("vod_play_from");playUrl=o.optString("vod_play_url");originalTitle=o.optString("original_title");updated=o.optString("vod_time");category=o.optString("type_name");
+            playFrom=o.optString("vod_play_from");playUrl=o.optString("vod_play_url");originalTitle=o.optString("original_title");updated=o.optString("vod_time");category=o.optString("type_name");year=o.optString("vod_year");
         }
     }
     static final class Episode {
@@ -130,7 +130,7 @@ final class CatalogClient {
             for(Element video:children(list,"video")){
                 JSONObject item=new JSONObject();
                 String[][] fields={{"id","vod_id"},{"name","vod_name"},{"pic","vod_pic"},{"note","vod_remarks"},
-                   {"des","vod_content"},{"tid","type_id"},{"type","type_name"},{"last","vod_time"}};
+                   {"des","vod_content"},{"tid","type_id"},{"type","type_name"},{"last","vod_time"},{"year","vod_year"}};
                 for(String[] field:fields){Element v=child(video,field[0]);if(v!=null)item.put(field[1],v.getTextContent());}
                 Element dl=child(video,"dl");
                 if(dl!=null){
@@ -155,9 +155,10 @@ final class CatalogClient {
     }
     static Element child(Element parent,String name){List<Element> found=children(parent,name);return found.isEmpty()?null:found.get(0);}
     static Config readConfig(String url) throws Exception {
-        return parseConfig(get(url,Collections.emptyMap()));
+        return parseConfig(get(url,Collections.emptyMap()),url);
     }
-    static Config parseConfig(JSONObject o) throws Exception {
+    static Config parseConfig(JSONObject o) throws Exception {return parseConfig(o,"");}
+    static Config parseConfig(JSONObject o,String base) throws Exception {
         JSONArray list=o.optJSONArray("sites");
         if(list==null)throw new IOException("配置没有 sites 数组");
         List<Site> sites=new ArrayList<>(); java.util.HashSet<String> keys=new java.util.HashSet<>();
@@ -166,13 +167,15 @@ final class CatalogClient {
             JSONObject s=list.optJSONObject(i);
             if(s==null){skipped++;continue;}
             int type=s.optInt("type",-1);String api=s.optString("api"),key=s.optString("key");
+            if(!http(api)&&http(base))api=resolve(base,api);
             if((type!=0&&type!=1&&type!=4)||!http(api)||key.isEmpty()||!keys.add(key)){skipped++;continue;}
             sites.add(new Site(key,s.optString("name",key),api,type,s.optInt("searchable",1)==1));
         }
         if(sites.isEmpty())throw new IOException("没有兼容的点播源（type 0/1/4）");
         String rec=o.optString("recommendations_url");return new Config(sites,skipped,http(rec)?rec:"");
     }
-    static Page page(Site s,String category,String keyword,int page) throws Exception {
+    static Page page(Site s,String category,String keyword,int page) throws Exception {return page(s,category,keyword,page,true);}
+    private static Page page(Site s,String category,String keyword,int page,boolean posters) throws Exception {
         Map<String,String> params=new LinkedHashMap<>();
         if(!keyword.isEmpty()){params.put("wd",keyword);params.put("quick","false");params.put("pg",Integer.toString(page));}
         else if(!category.isEmpty()){params.put("ac",s.type==0?"videolist":"detail");params.put("t",category);params.put("pg",Integer.toString(page));}
@@ -181,7 +184,7 @@ final class CatalogClient {
         if(data.optJSONArray("list")==null && data.optJSONArray("class")==null)
             throw new IOException("接口没有有效影视目录");
         Page result=parsePage(s,data,page);
-        if(!keyword.isEmpty() && s.type!=4 && !result.films.isEmpty() && result.films.get(0).pic.isEmpty()){
+        if(posters && s.type!=4 && !result.films.isEmpty() && result.films.get(0).pic.isEmpty()){
             Map<String,String> details=new LinkedHashMap<>();details.put("ac",s.type==0?"videolist":"detail");
             List<String> ids=new ArrayList<>();for(Film film:result.films){if(ids.size()>=40)break;ids.add(film.id);}
             try{
@@ -224,7 +227,7 @@ final class CatalogClient {
         return result;
     }
     static Page sourceHome(Site s,String genre) throws Exception {
-        Page result=page(s,"","",1);
+        Page result=page(s,"","",1,genre.isEmpty());
         if(genre.isEmpty()){
             if(result.films.isEmpty()&&!result.categories.isEmpty())result=page(s,result.categories.get(0).id,"",1);
             return result;
@@ -280,8 +283,8 @@ final class CatalogClient {
         if(summary.site.type==9)throw new IOException("热榜仅用于查找已授权片源");
         Map<String,String> params=new LinkedHashMap<>();params.put("ac",summary.site.type==0?"videolist":"detail");params.put("ids",summary.id);
         Page p=parsePage(summary.site,get(summary.site.api,params),1);
-        if(p.films.isEmpty())throw new IOException("该影片无详情");
-        return p.films.get(0);
+        for(Film film:p.films)if(summary.id.equals(film.id))return film;
+        throw new IOException("该影片无匹配详情");
     }
     static List<Episode> episodes(Film film) {
         List<Episode> result=new ArrayList<>();

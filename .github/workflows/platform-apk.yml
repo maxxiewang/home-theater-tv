@@ -40,4 +40,4 @@ jobs:
       - name: Publish installable preview
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "platform-v0.1.0-preview-${GITHUB_RUN_NUMBER}" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "家庭影视 Platform Preview ${GITHUB_RUN_NUMBER}" --notes "Android platform player fallback, not the Media3 client. Type 1/4 JSON direct sources. Test signing only."
+        run: gh release create "platform-v0.5.0-preview-${GITHUB_RUN_NUMBER}" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "家庭影视 Platform Preview ${GITHUB_RUN_NUMBER}" --notes "Android platform player fallback, not the Media3 client. Standalone 0.5 preview; platform decoder is a limited fallback. Test signing only."
