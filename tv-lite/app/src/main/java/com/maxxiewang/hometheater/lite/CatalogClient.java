@@ -37,12 +37,12 @@ final class CatalogClient {
         Category(String id,String name){this.id=id;this.name=name;}
     }
     static final class Film {
-        final Site site; final String id,title,pic,remarks,description,playFrom,playUrl,originalTitle,updated,category,year,area; final double rating;
+        final Site site; final String id,title,pic,remarks,description,playFrom,playUrl,originalTitle,updated,category,year,area; final double rating;final int rank;
         Film(Site s,JSONObject o) {
             site=s;id=o.optString("vod_id");title=o.optString("vod_name","未命名");
             pic=resolve(s.api,o.optString("vod_pic"));
             remarks=o.optString("vod_remarks");description=o.optString("vod_content");
-            playFrom=o.optString("vod_play_from");playUrl=o.optString("vod_play_url");originalTitle=o.optString("original_title");updated=o.optString("vod_time");category=o.optString("type_name");year=o.optString("vod_year");area=o.optString("vod_area");rating=rating(o.optDouble("vod_score",Double.NaN));
+            playFrom=o.optString("vod_play_from");playUrl=o.optString("vod_play_url");originalTitle=o.optString("original_title");updated=o.optString("vod_time");category=o.optString("type_name");year=o.optString("vod_year");area=o.optString("vod_area");rating=rating(o.optDouble("vod_score",Double.NaN));rank=o.optInt("vod_rank",Integer.MAX_VALUE);
         }
     }
     static double rating(double v){return Double.isFinite(v)&&v>0&&v<=10?v:Double.NaN;}
@@ -239,26 +239,23 @@ final class CatalogClient {
         result.sort((a,b)->Integer.compare(genreRank(b.name,genre),genreRank(a.name,genre)));
         return result;
     }
-    static Page sourceHome(Site s,String genre) throws Exception {
-        Page result=page(s,"","",1,genre.isEmpty());
-        if(genre.isEmpty()){
-            if(result.films.isEmpty()&&!result.categories.isEmpty())result=page(s,result.categories.get(0).id,"",1);
-            return result;
-        }
+    static Page homeIndex(Site s)throws Exception{return page(s,"","",1);}
+    static Page sourceHome(Site s,String genre) throws Exception {return sourceHome(s,genre,homeIndex(s));}
+    static Page sourceHome(Site s,String genre,Page result) throws Exception {
+        if(genre.isEmpty())return newest(result);
         List<Category> candidates=genreCategories(result.categories,genre);
-        if(!candidates.isEmpty()){
-            Exception failure=null;Page empty=null;
-            for(int i=0;i<Math.min(3,candidates.size());i++)try{
-                Page p=page(s,candidates.get(i).id,"",1);
-                if(!p.films.isEmpty())return newest(p);
-                empty=p;
-            }catch(Exception e){failure=e;}
-            if(empty!=null)return empty;
-            if(failure!=null)throw failure;
-        }
+        Exception failure=null;Page empty=null;
+        for(int i=0;i<Math.min(3,candidates.size());i++)try{
+            Page p=page(s,candidates.get(i).id,"",1);
+            if(!p.films.isEmpty())return newest(p);
+            empty=p;
+        }catch(Exception e){failure=e;}
         List<Film> matches=new ArrayList<>();
         for(Film f:result.films)if(genreRank(f.category,genre)>0)matches.add(f);
-        return newest(new Page(result.categories,matches,1,1));
+        if(!matches.isEmpty())return newest(new Page(result.categories,matches,1,1));
+        if(empty!=null)return empty;
+        if(failure!=null)throw failure;
+        return new Page(result.categories,matches,1,1);
     }
     static Page newest(Page page){
         List<Film> rows=new ArrayList<>(page.films);
@@ -288,7 +285,7 @@ final class CatalogClient {
             JSONObject row=a.optJSONObject(i);if(row!=null&&!row.optString("type_id").isEmpty())cats.add(new Category(row.optString("type_id"),row.optString("type_name")));
         }
         a=o.optJSONArray("list");if(a!=null)for(int i=0;i<Math.min(a.length(),200);i++){
-            JSONObject row=a.optJSONObject(i);if(row!=null&&!row.optString("vod_id").isEmpty())films.add(new Film(s,row));
+            JSONObject row=a.optJSONObject(i);if(row!=null&&!row.optString("vod_id").isEmpty()){if(s.type==9&&!row.has("vod_rank"))try{row.put("vod_rank",i+1);}catch(Exception ignored){}films.add(new Film(s,row));}
         }
         return new Page(cats,films,page,Math.max(page,Math.min(10000,o.optInt("pagecount",page))));
     }

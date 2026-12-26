@@ -1,0 +1,15 @@
+import sys,xml.etree.ElementTree as ET
+root=ET.parse(sys.argv[1]).getroot()
+labels=[n.attrib.get("text","") for n in root.iter("node")]
+joined="\n".join(labels)
+if sys.argv[2]=="home":
+    for expected in ("小迪影视","首页","电影","剧集","综艺","搜索","我的","最近更新 · 电影"):
+        assert expected in labels,(expected,joined)
+    assert "推荐首页 ·" not in joined and "目录成功" not in joined,joined
+    assert "远山来信" in joined or "潮汐边缘" in joined,joined
+elif sys.argv[2]=="history":
+    assert "继续观看" in labels,joined
+    assert "城市漫游者" in joined,joined
+elif sys.argv[2]=="detail":
+    assert "播放线路" in labels or "详情" in joined,joined
+print(sys.argv[2],"native view assertions passed")

@@ -12,6 +12,7 @@ final class TvShelves {
             if(f.site.key.endsWith("tv")||category.contains("剧集"))return "trend-series";
             return "trend-movie";
         }
+        if(category.contains("短剧"))return "short";
         String family=Works.family(category);
         if(family.equals("anime"))return "anime";
         if(family.equals("movie"))return "movie";
@@ -25,10 +26,11 @@ final class TvShelves {
             case "trend-movie":return "电影热榜 · TMDB";
             case "trend-series":return "剧集热榜 · TMDB";
             case "trend-variety":return "综艺热榜 · TMDB";
-            case "movie":return "电影 · 最新更新";
-            case "series":return "剧集 · 最新更新";
-            case "variety":return "综艺 · 最新更新";
-            case "anime":return "动漫 · 最新更新";
+            case "movie":return "最近更新 · 电影";
+            case "series":return "最近更新 · 剧集";
+            case "variety":return "最近更新 · 综艺";
+            case "anime":return "最近更新 · 动漫";
+            case "short":return "短剧";
             default:return "其他更新";
         }
     }
@@ -42,6 +44,7 @@ final class TvShelves {
             case "series":return 11;
             case "variety":return 12;
             case "anime":return 13;
+            case "short":return 90;
             default:return 99;
         }
     }

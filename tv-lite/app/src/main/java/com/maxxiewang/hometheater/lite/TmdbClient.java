@@ -30,7 +30,7 @@ final class TmdbClient {
         }finally{c.disconnect();}
     }
     static CatalogClient.Trending parse(String kind,JSONObject data)throws Exception{
-        boolean movie=kind.equals("movie");CatalogClient.Site site=new CatalogClient.Site("tmdb-"+(movie?"movie":"tv"),movie?"TMDB 电影":kind.equals("variety")?"TMDB 综艺":"TMDB 剧集","https://api.themoviedb.org/",9,false);
+        boolean movie=kind.equals("movie");CatalogClient.Site site=new CatalogClient.Site("tmdb-"+kind,movie?"TMDB 电影":kind.equals("variety")?"TMDB 综艺":"TMDB 剧集","https://api.themoviedb.org/",9,false);
         List<CatalogClient.Film> rows=new ArrayList<>();JSONArray a=data.optJSONArray("results");
         if(a==null)throw new IOException("榜单响应无结果");
         for(int i=0;i<Math.min(40,a.length());i++){
@@ -40,7 +40,7 @@ final class TmdbClient {
             double rating=r.optInt("vote_count",0)>0?r.optDouble("vote_average",Double.NaN):Double.NaN;
             JSONObject row=new JSONObject().put("vod_id",(movie?"movie:":"tv:")+id).put("vod_name",title).put("original_title",r.optString(movie?"original_title":"original_name"))
                 .put("vod_pic",poster).put("vod_year",Works.year(r.optString(movie?"release_date":"first_air_date"))).put("type_name",movie?"电影":kind.equals("variety")?"综艺":"剧集")
-                .put("vod_content",r.optString("overview")).put("vod_score",Double.isFinite(rating)?rating:JSONObject.NULL);
+                .put("vod_rank",i+1).put("vod_content",r.optString("overview")).put("vod_score",Double.isFinite(rating)?rating:JSONObject.NULL);
             rows.add(new CatalogClient.Film(site,row));
         }return new CatalogClient.Trending(rows,false);
     }
