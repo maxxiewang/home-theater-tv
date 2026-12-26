@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
     private final java.util.Map<String,WorkCard> cards=new java.util.LinkedHashMap<>();
     private HistoryStore history;private Favorites favorites;private TmdbClient tmdb;private PairServer pairing;private AlertDialog pairDialog;
     private int minYear=0;private double minRating=0;private String areaFilter="";
-    private static final int PICK_CONFIG=410;
+    private static final int PICK_CONFIG=410, VOICE_SEARCH=411;
     private LinearLayout genreBar;
     private static final class HomeGroup {
         final String name,key,info;final List<CatalogClient.Film> films;final boolean ok,metadata;
@@ -70,7 +70,7 @@ public class MainActivity extends Activity {
         }
     }
     private EditText query;
-    private Button sourceButton,categoryButton,prev,next,refreshButton,searchButton;
+    private Button sourceButton,categoryButton,prev,next,refreshButton,searchButton,voiceButton,phoneSearchButton;
     private TextView status;private GridLayout grid;private ScrollView scroll;private int columns;
 
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
@@ -98,7 +98,7 @@ public class MainActivity extends Activity {
         LinearLayout search=horizontal();query=new EditText(this);query.setSingleLine(true);query.setTextColor(FG);query.setHintTextColor(0xffa8b7c4);
         query.setHint("输入影片名，跨源搜索");query.setTextSize(16);query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         query.setOnEditorActionListener((t,action,event)->{if(action==EditorInfo.IME_ACTION_SEARCH){searchAll();return true;}return false;});
-        search.addView(query,new LinearLayout.LayoutParams(0,dp(48),1));scopeButton=button("全部源",v->chooseSearchScope());search.addView(scopeButton);search.addView(button("筛选",v->filterDialog()));searchButton=button("搜索",v->searchAll());search.addView(searchButton);root.addView(search);
+        search.addView(query,new LinearLayout.LayoutParams(0,dp(48),1));voiceButton=button("语音",v->voiceSearch());phoneSearchButton=button("手机搜索",v->pairSearch());search.addView(voiceButton);search.addView(phoneSearchButton);scopeButton=button("全部源",v->chooseSearchScope());search.addView(scopeButton);search.addView(button("筛选",v->filterDialog()));searchButton=button("搜索",v->searchAll());search.addView(searchButton);root.addView(search);
         status=text("请先添加影视点播配置",15);status.setTextColor(0xffbac9d4);root.addView(status);
         scroll=new ScrollView(this);scroll.setFillViewport(false);grid=new GridLayout(this);
         int widthDp=getResources().getConfiguration().screenWidthDp;columns=widthDp>=960?6:widthDp>=700?5:4;
@@ -130,7 +130,7 @@ public class MainActivity extends Activity {
         sourceButton.setEnabled(!sites.isEmpty());categoryButton.setEnabled(!homeMode&&!searchMode&&!categories.isEmpty());
         genreBar.setVisibility(homeMode?View.VISIBLE:View.GONE);
         homeButton.setEnabled(!sites.isEmpty());healthButton.setEnabled(!sites.isEmpty());trendingButton.setEnabled(!sites.isEmpty()||tmdb.enabled());trendingButton.setVisibility(View.VISIBLE);
-        searchButton.setEnabled(!sites.isEmpty());scopeButton.setEnabled(!sites.isEmpty());prev.setEnabled(!homeMode&&!searchMode&&page>1);next.setEnabled(!homeMode&&!searchMode&&page<pageCount);
+        searchButton.setEnabled(!sites.isEmpty());voiceButton.setEnabled(!sites.isEmpty());phoneSearchButton.setEnabled(!sites.isEmpty());scopeButton.setEnabled(!sites.isEmpty());prev.setEnabled(!homeMode&&!searchMode&&page>1);next.setEnabled(!homeMode&&!searchMode&&page<pageCount);
     }
     private void configure(){
         String[] options={"手机扫码配置","输入配置地址（TVBox / CatVod / LunaTV / NAS）","从 U 盘或设备导入 JSON","粘贴 JSON 配置","手动添加单个影视 API","配置 TMDB 热榜"};
@@ -147,6 +147,42 @@ public class MainActivity extends Activity {
                 getPreferences(MODE_PRIVATE).edit().putString("tmdb_token",token).apply();tmdb=new TmdbClient(token);controls();
                 if(!token.isEmpty())loadHome(true);else if(!sites.isEmpty())loadHome(false);
             }).setNegativeButton("取消",null).show();
+    }
+    private void voiceSearch(){
+        try{
+            Intent i=new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE,"zh-CN");
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS,3);
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT,"请说要搜索的影视名称");
+            startActivityForResult(i,VOICE_SEARCH);
+        }catch(Exception e){
+            new AlertDialog.Builder(this).setTitle("电视未提供应用语音识别")
+                .setMessage("遥控器小T按键由电视系统处理，无法保证返回本应用。可用手机键盘的语音输入，将片名直接发送给电视。")
+                .setPositiveButton("手机扫码搜索",(d,n)->pairSearch()).setNegativeButton("取消",null).show();
+        }
+    }
+    private void submitSearch(String text){
+        if(text==null||text.trim().isEmpty()||sites.isEmpty()||dead)return;
+        String value=text.trim();if(value.length()>120)value=value.substring(0,120);query.setText(value);
+        searchScope="";scopeButton.setText("全部源");searchAll();searchButton.requestFocus();
+    }
+    private void pairSearch(){
+        closePair();
+        try{
+            java.net.InetAddress address=PairServer.privateAddress();
+            if(address==null){Toast.makeText(this,"请让手机和电视连接同一个可信局域网",Toast.LENGTH_LONG).show();return;}
+            pairing=new PairServer(address,(type,payload)->runOnUiThread(()->{
+                closePair();if(pairDialog!=null)pairDialog.dismiss();if(!dead&&!isFinishing()&&type.equals("search"))submitSearch(payload);
+            }),5*60*1000L,true);
+            String url=pairing.address();LinearLayout body=vertical();body.setGravity(Gravity.CENTER_HORIZONTAL);body.setPadding(dp(18),dp(6),dp(18),dp(6));
+            Bitmap qr=QrCode.bitmap(url,320);
+            if(qr!=null){ImageView image=new ImageView(this);image.setImageBitmap(qr);body.addView(image,new LinearLayout.LayoutParams(dp(170),dp(170)));}
+            TextView link=text(url,15);link.setTextColor(0xff7ad8ab);body.addView(link);
+            body.addView(text("手机扫码，用手机输入法的麦克风说出影片名，再点搜索。仅本次有效，不需要安装手机应用。",14));
+            pairDialog=new AlertDialog.Builder(this).setTitle("手机扫码搜索").setView(body).setNegativeButton("关闭",null).create();
+            pairDialog.setOnDismissListener(d->closePair());pairDialog.show();
+        }catch(Exception e){closePair();Toast.makeText(this,"暂时无法开启扫码搜索",Toast.LENGTH_LONG).show();}
     }
     private void pairPhone(){
         closePair();
@@ -208,6 +244,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==VOICE_SEARCH){if(result==RESULT_OK&&data!=null){ArrayList<String> results=data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);if(results!=null&&!results.isEmpty())submitSearch(results.get(0));else Toast.makeText(this,"没有识别到片名，请重试",Toast.LENGTH_SHORT).show();}return;}
         if(request!=PICK_CONFIG||result!=RESULT_OK||data==null||data.getData()==null)return;
         io.execute(()->{try(InputStream in=getContentResolver().openInputStream(data.getData());ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>2*1024*1024)throw new java.io.IOException("配置文件大于 2MB");out.write(buf,0,n);}

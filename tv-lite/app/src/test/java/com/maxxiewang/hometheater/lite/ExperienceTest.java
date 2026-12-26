@@ -49,4 +49,23 @@ public class ExperienceTest {
             assertEquals(200,post.getResponseCode());post.disconnect();assertTrue(called.await(2,TimeUnit.SECONDS));assertEquals("url",received[0]);assertEquals("https://example.test/config.json",received[1]);
         }
     }
+
+    @Test public void tvSeekClampsAndAccelerates(){
+        assertEquals(10000,TvSeek.step(0));assertEquals(30000,TvSeek.step(5));assertEquals(60000,TvSeek.step(12));
+        assertEquals(0,TvSeek.shift(5000,-10000,60000));assertEquals(60000,TvSeek.shift(55000,10000,60000));
+        assertEquals(500,TvSeek.toProgress(3600000L,7200000L));assertEquals(3600000L,TvSeek.fromProgress(500,7200000L));
+        assertEquals("--:--",TvSeek.time(-1));assertEquals("1:01:01",TvSeek.time(3661000));
+    }
+    @Test public void phoneSearchIsOneUseAndCannotChangeConfig()throws Exception{
+        CountDownLatch got=new CountDownLatch(1);String[] received={null,null};
+        try(PairServer server=new PairServer(InetAddress.getByName("127.0.0.1"),(kind,payload)->{received[0]=kind;received[1]=payload;got.countDown();},10000,true)){
+            String u=server.address();
+            HttpURLConnection wrong=(HttpURLConnection)new URL(u).openConnection();wrong.setRequestMethod("POST");wrong.setDoOutput(true);wrong.setRequestProperty("Content-Type","application/x-www-form-urlencoded");
+            try(OutputStream out=wrong.getOutputStream()){out.write("type=url&payload=https%3A%2F%2Fexample.test".getBytes(StandardCharsets.UTF_8));}
+            assertEquals(400,wrong.getResponseCode());wrong.disconnect();assertNull(received[0]);
+            HttpURLConnection post=(HttpURLConnection)new URL(u).openConnection();post.setRequestMethod("POST");post.setDoOutput(true);post.setRequestProperty("Content-Type","application/x-www-form-urlencoded");
+            try(OutputStream out=post.getOutputStream()){out.write(("type=search&payload="+URLEncoder.encode("测试影片","UTF-8")).getBytes(StandardCharsets.UTF_8));}
+            assertEquals(200,post.getResponseCode());post.disconnect();assertTrue(got.await(2,TimeUnit.SECONDS));assertEquals("search",received[0]);assertEquals("测试影片",received[1]);
+        }
+    }
 }

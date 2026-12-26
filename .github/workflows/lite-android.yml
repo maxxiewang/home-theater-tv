@@ -44,8 +44,8 @@ jobs:
             python3 -c 'import json; d=json.load(open("tv-lite/app/src/main/assets/default-sources.json")); assert len(d["sites"]) > 0; print("Bundled catalog sources:", len(d["sites"]))'
           fi
           mkdir -p dist
-          cp tv-lite/app/build/outputs/apk/debug/app-debug.apk dist/xiaodi-yingshi-0.6.0-debug.apk
-          (cd dist && sha256sum xiaodi-yingshi-0.6.0-debug.apk > SHA256SUMS)
+          cp tv-lite/app/build/outputs/apk/debug/app-debug.apk dist/xiaodi-yingshi-0.7.0-debug.apk
+          (cd dist && sha256sum xiaodi-yingshi-0.7.0-debug.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: home-theater-lite-preview
@@ -68,5 +68,5 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="lite-v0.6.0-preview-${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "小迪影视 0.6.0 preview ${GITHUB_RUN_NUMBER}" --notes "Test APK; uses standard Media3. First-launch preset catalog selection, QR pairing, favorites and update checks, auto-next and per-show skip controls, local TMDB trends, source filtering and safe playback headers, type 0 XML and type 1/4 JSON direct sources. Debug signature may differ on subsequent runs."
+          TAG="lite-v0.7.0-preview-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "小迪影视 0.7.0 preview ${GITHUB_RUN_NUMBER}" --notes "Test APK; uses standard Media3. Native TV controller with remote scrubbing, system speech and phone QR search, first-launch preset catalog selection, QR pairing, favorites and update checks, auto-next and per-show skip controls, local TMDB trends, source filtering and safe playback headers, type 0 XML and type 1/4 JSON direct sources. Debug signature may differ on subsequent runs."

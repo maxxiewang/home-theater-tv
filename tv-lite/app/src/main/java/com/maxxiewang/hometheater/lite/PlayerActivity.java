@@ -6,6 +6,13 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -28,7 +35,10 @@ import java.util.concurrent.Executors;
 
 /** Media3 player with bounded failover for the same episode only and local resume. */
 public class PlayerActivity extends Activity {
-    private ExoPlayer player;private PlayerView view;private TextView banner;
+    private ExoPlayer player;private PlayerView view;private TextView banner,titleBar,timeLabel,seekHint;
+    private LinearLayout panel;private SeekBar progress;private Button playButton,prevButton,nextButton,lineButton;
+    private long pendingSeek=-1;private boolean dragging=false,firstReady=false;private final java.util.HashSet<Integer> handledKeys=new java.util.HashSet<>();
+    private final Runnable commitSeek=()->applySeek();private final Runnable hideControls=()->{if(player!=null&&player.getPlayWhenReady()&&!dragging&&pendingSeek<0)hidePanel();};
     private List<Works.Choice> plan=Collections.emptyList();private String legacyUrl="";
     private long position;private boolean playWhenReady=true,active=false,ended=false;
     private int index=0,generation=0;
@@ -47,7 +57,7 @@ public class PlayerActivity extends Activity {
             long d=player.getDuration(),p=player.getCurrentPosition();int outro=prefs.outro(Works.key(plan.get(index).film));
             if(outro>0&&d>(outro+prefs.intro(Works.key(plan.get(index).film))+30)*1000L&&p>1000&&d-p<=outro*1000L)finishEpisode(true);
         }
-        handler.postDelayed(this,1000);
+        updatePanel();handler.postDelayed(this,1000);
     }};
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);history=new HistoryStore(this);prefs=new PlaybackPrefs(this);
@@ -62,12 +72,88 @@ public class PlayerActivity extends Activity {
         if(state!=null){position=state.getLong("position",position);playWhenReady=state.getBoolean("playWhenReady",true);index=Math.max(0,Math.min(Math.max(0,plan.size()-1),state.getInt("index",0)));introApplied=state.getBoolean("introApplied",false);}
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setTitle(getIntent().getStringExtra("title"));hide();
-        FrameLayout root=new FrameLayout(this);view=new PlayerView(this);view.setUseController(true);view.setControllerShowTimeoutMs(6000);root.addView(view,new FrameLayout.LayoutParams(-1,-1));
+        FrameLayout root=new FrameLayout(this);root.setBackgroundColor(Color.BLACK);view=new PlayerView(this);view.setUseController(false);view.setFocusable(true);view.setFocusableInTouchMode(true);root.addView(view,new FrameLayout.LayoutParams(-1,-1));
+        view.setOnClickListener(v->showPanel(true));buildPanel(root);
         banner=new TextView(this);banner.setTextSize(17);banner.setTextColor(0xffffffff);banner.setBackgroundColor(0xbf16212b);
         int pad=(int)(12*getResources().getDisplayMetrics().density);banner.setPadding(pad,pad,pad,pad);
-        FrameLayout.LayoutParams l=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);l.topMargin=pad;root.addView(banner,l);setContentView(root);
+        FrameLayout.LayoutParams l=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);l.topMargin=pad;root.addView(banner,l);setContentView(root);view.requestFocus();
     }
     private void hide(){getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);}
+    private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
+    private TextView label(String text,int size){TextView t=new TextView(this);t.setText(text);t.setTextSize(size);t.setTextColor(Color.WHITE);return t;}
+    private GradientDrawable bg(int color,int stroke){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(8));if(stroke!=0)d.setStroke(dp(3),stroke);return d;}
+    private Button control(String text,View.OnClickListener action){
+        Button b=new Button(this);b.setText(text);b.setTextColor(Color.WHITE);b.setAllCaps(false);b.setTextSize(15);b.setFocusable(true);b.setFocusableInTouchMode(true);
+        StateListDrawable d=new StateListDrawable();d.addState(new int[]{android.R.attr.state_focused},bg(0xff315845,0xff7ad8ab));d.addState(new int[]{},bg(0xff263744,0));b.setBackground(d);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(44),1);lp.setMargins(dp(4),dp(4),dp(4),dp(4));b.setLayoutParams(lp);b.setOnClickListener(v->{action.onClick(v);showPanel(false);});return b;
+    }
+    private void buildPanel(FrameLayout root){
+        titleBar=label("",20);titleBar.setPadding(dp(20),dp(12),dp(20),dp(12));titleBar.setBackgroundColor(0xb9000000);
+        root.addView(titleBar,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
+        panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(22),dp(12),dp(22),dp(14));panel.setBackgroundColor(0xe7111921);
+        timeLabel=label("--:-- / --:--",16);panel.addView(timeLabel);
+        progress=new SeekBar(this);progress.setMax(TvSeek.SCALE);progress.setFocusable(true);progress.setFocusableInTouchMode(true);
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff7ad8ab));progress.setThumbTintList(android.content.res.ColorStateList.valueOf(0xff7ad8ab));
+        progress.setOnFocusChangeListener((v,f)->{progress.setBackground(f?bg(0xff192b32,0xff7ad8ab):null);if(f)keepPanel();});
+        panel.addView(progress,new LinearLayout.LayoutParams(-1,dp(44)));
+        progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onStartTrackingTouch(SeekBar b){dragging=true;handler.removeCallbacks(hideControls);}
+            public void onProgressChanged(SeekBar b,int value,boolean fromUser){if(!fromUser||player==null||!canSeek())return;pendingSeek=TvSeek.fromProgress(value,player.getDuration());updatePanel();if(!dragging){handler.removeCallbacks(commitSeek);handler.postDelayed(commitSeek,200);}}
+            public void onStopTrackingTouch(SeekBar b){dragging=false;applySeek();}
+        });
+        LinearLayout buttons=new LinearLayout(this);buttons.setOrientation(LinearLayout.HORIZONTAL);buttons.setGravity(Gravity.CENTER);
+        prevButton=control("上一集",v->moveEpisode(-1));buttons.addView(prevButton);
+        buttons.addView(control("后退 10 秒",v->{shift(-10000);applySeek();}));
+        playButton=control("暂停",v->togglePlay());buttons.addView(playButton);
+        buttons.addView(control("快进 10 秒",v->{shift(10000);applySeek();}));
+        nextButton=control("下一集",v->moveEpisode(1));buttons.addView(nextButton);
+        lineButton=control("切换线路",v->switchLine());buttons.addView(lineButton);panel.addView(buttons);
+        seekHint=label("遥控器：左右键快退/快进（长按加速） · 确认键播放/暂停 · 上下键显示/选择控制 · 返回隐藏控制栏",13);seekHint.setTextColor(0xffbdd0d9);panel.addView(seekHint);
+        root.addView(panel,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
+        panel.setVisibility(View.GONE);titleBar.setVisibility(View.GONE);
+    }
+    private boolean canSeek(){return player!=null&&player.getDuration()>0&&player.isCurrentMediaItemSeekable();}
+    private boolean panelVisible(){return panel!=null&&panel.getVisibility()==View.VISIBLE;}
+    private void showPanel(boolean focus){if(panel==null)return;panel.setVisibility(View.VISIBLE);titleBar.setVisibility(View.VISIBLE);updatePanel();if(focus){if(progress.isEnabled())progress.requestFocus();else playButton.requestFocus();}keepPanel();}
+    private void keepPanel(){handler.removeCallbacks(hideControls);if(player!=null&&player.getPlayWhenReady()&&!dragging)handler.postDelayed(hideControls,6000);}
+    private void hidePanel(){if(panel==null)return;handler.removeCallbacks(hideControls);panel.setVisibility(View.GONE);titleBar.setVisibility(View.GONE);view.requestFocus();}
+    private void updatePanel(){
+        if(panel==null)return;long d=player==null?-1:player.getDuration(),current=player==null?position:player.getCurrentPosition();
+        long display=pendingSeek>=0?pendingSeek:current;
+        String title=plan.isEmpty()?getIntent().getStringExtra("title"):plan.get(index).film.title+" · "+plan.get(index).ep.name;
+        titleBar.setText((title==null?"正在播放":title)+"   |   "+line());
+        timeLabel.setText(TvSeek.time(display)+" / "+TvSeek.time(d)+(pendingSeek>=0?"   正在定位":""));
+        progress.setEnabled(canSeek());if(!dragging)progress.setProgress(TvSeek.toProgress(display,d));
+        progress.setSecondaryProgress(TvSeek.toProgress(player==null?0:player.getBufferedPosition(),d));
+        playButton.setText(player!=null&&player.getPlayWhenReady()?"暂停":"播放");playButton.setEnabled(player!=null);
+        nextButton.setEnabled(episodeIndex+1<queue.size());prevButton.setEnabled(episodeIndex>0);lineButton.setEnabled(plan.size()>1);
+    }
+    private void shift(long delta){if(!canSeek()){if(player!=null)Toast.makeText(this,"当前线路暂不支持定位",Toast.LENGTH_SHORT).show();return;}
+        long from=pendingSeek>=0?pendingSeek:player.getCurrentPosition();pendingSeek=TvSeek.shift(from,delta,player.getDuration());updatePanel();handler.removeCallbacks(commitSeek);handler.postDelayed(commitSeek,250);keepPanel();}
+    private void applySeek(){handler.removeCallbacks(commitSeek);long target=pendingSeek;pendingSeek=-1;if(target>=0&&canSeek()){player.seekTo(target);position=target;}updatePanel();keepPanel();}
+    private void togglePlay(){if(player==null)return;if(ended){ended=false;player.seekTo(0);}player.setPlayWhenReady(!player.getPlayWhenReady());playWhenReady=player.getPlayWhenReady();updatePanel();keepPanel();}
+    private void moveEpisode(int delta){int n=episodeIndex+delta;if(n<0||n>=queue.size())return;remember();episodeIndex=n;plan=queue.get(n);index=0;position=0;introApplied=false;playWhenReady=true;startCandidate();}
+    private void switchLine(){if(plan.size()<2)return;remember();if(player!=null)playWhenReady=player.getPlayWhenReady();index=(index+1)%plan.size();startCandidate();}
+    @Override public boolean dispatchKeyEvent(KeyEvent e){
+        if(errorDialog!=null&&errorDialog.isShowing())return super.dispatchKeyEvent(e);
+        int k=e.getKeyCode();boolean lr=k==KeyEvent.KEYCODE_DPAD_LEFT||k==KeyEvent.KEYCODE_DPAD_RIGHT;
+        boolean mediaSeek=k==KeyEvent.KEYCODE_MEDIA_REWIND||k==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD;
+        boolean center=k==KeyEvent.KEYCODE_DPAD_CENTER||k==KeyEvent.KEYCODE_ENTER||k==KeyEvent.KEYCODE_NUMPAD_ENTER;
+        boolean arrows=k==KeyEvent.KEYCODE_DPAD_UP||k==KeyEvent.KEYCODE_DPAD_DOWN;
+        if(e.getAction()==KeyEvent.ACTION_UP&&handledKeys.remove(k)){if(lr||mediaSeek)applySeek();return true;}
+        if(e.getAction()!=KeyEvent.ACTION_DOWN)return super.dispatchKeyEvent(e);
+        boolean hidden=!panelVisible(),barFocus=getCurrentFocus()==progress;
+        if(mediaSeek||(lr&&(hidden||barFocus||getCurrentFocus()==view||handledKeys.contains(k)))){
+            showPanel(hidden);shift((k==KeyEvent.KEYCODE_DPAD_LEFT||k==KeyEvent.KEYCODE_MEDIA_REWIND?-1:1)*TvSeek.step(e.getRepeatCount()));handledKeys.add(k);return true;
+        }
+        if((center&&(hidden||barFocus||getCurrentFocus()==view||handledKeys.contains(k)))||k==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE||k==KeyEvent.KEYCODE_MEDIA_PLAY||k==KeyEvent.KEYCODE_MEDIA_PAUSE){
+            if(e.getRepeatCount()==0){showPanel(hidden);if(player!=null){if(k==KeyEvent.KEYCODE_MEDIA_PLAY)player.play();else if(k==KeyEvent.KEYCODE_MEDIA_PAUSE)player.pause();else togglePlay();}}handledKeys.add(k);return true;
+        }
+        if(arrows&&hidden){showPanel(true);handledKeys.add(k);return true;}
+        if(k==KeyEvent.KEYCODE_MEDIA_NEXT||k==KeyEvent.KEYCODE_MEDIA_PREVIOUS){if(e.getRepeatCount()==0)moveEpisode(k==KeyEvent.KEYCODE_MEDIA_NEXT?1:-1);handledKeys.add(k);return true;}
+        if(lr||arrows||center)keepPanel();return super.dispatchKeyEvent(e);
+    }
+    @Override public void onBackPressed(){if(panelVisible()){hidePanel();return;}super.onBackPressed();}
     private String line(){return plan.isEmpty()?"直连":plan.get(index).film.site.name+" · "+plan.get(index).ep.flag+" ("+(index+1)+"/"+plan.size()+")";}
     private void remember(){
         if(player==null||plan.isEmpty()||ended||player.getPlaybackState()==Player.STATE_IDLE)return;
@@ -75,13 +161,13 @@ public class PlayerActivity extends Activity {
         if(p>=1000){position=p;history.save(plan.get(index),position,d);}
     }
     private void releasePlayer(){
-        handler.removeCallbacks(watchdog);
+        handler.removeCallbacks(watchdog);handler.removeCallbacks(commitSeek);pendingSeek=-1;dragging=false;firstReady=false;handledKeys.clear();
         if(player!=null){view.setPlayer(null);player.release();player=null;}
     }
     private void startCandidate(){
         if(!active||view==null)return;
         final int token=++generation;ended=false;releasePlayer();
-        banner.setText("正在加载："+line());banner.setVisibility(View.VISIBLE);
+        banner.setText("正在加载："+line());banner.setVisibility(View.VISIBLE);updatePanel();
         final Works.Choice target=plan.isEmpty()?null:plan.get(index);
         resolver.execute(()->{try{
             CatalogClient.Playback media=target==null?new CatalogClient.Playback(legacyUrl,Collections.emptyMap()):CatalogClient.resolvePlayback(target.film.site,target.ep);
@@ -103,7 +189,7 @@ public class PlayerActivity extends Activity {
                     handler.removeCallbacks(watchdog);
                     if(state==Player.STATE_BUFFERING&&player.getPlayWhenReady())handler.postDelayed(watchdog,20000);
                     if(state==Player.STATE_READY){
-                        banner.setVisibility(View.GONE);
+                        banner.setVisibility(View.GONE);updatePanel();if(!firstReady){firstReady=true;if(panelVisible()&&getCurrentFocus()==playButton&&progress.isEnabled())progress.requestFocus();}keepPanel();
                         if(!introApplied&&!plan.isEmpty()){introApplied=true;int intro=prefs.intro(Works.key(plan.get(index).film));long d=player.getDuration();
                             if(intro>0&&position<1000&&d>(intro+30)*1000L)player.seekTo(intro*1000L);
                         }
@@ -112,11 +198,11 @@ public class PlayerActivity extends Activity {
                 }
                 @Override public void onPlayWhenReadyChanged(boolean ready,int reason){
                     if(token!=generation||player==null)return;
-                    handler.removeCallbacks(watchdog);if(ready&&player.getPlaybackState()==Player.STATE_BUFFERING)handler.postDelayed(watchdog,20000);
+                    handler.removeCallbacks(watchdog);if(ready&&player.getPlaybackState()==Player.STATE_BUFFERING)handler.postDelayed(watchdog,20000);updatePanel();keepPanel();
                 }
             });
             MediaItem.Builder item=new MediaItem.Builder().setUri(url);if(!media.mime.isEmpty())item.setMimeType(media.mime);player.setMediaItem(item.build());if(position>0)player.seekTo(position);
-            player.setPlayWhenReady(playWhenReady);player.prepare();view.requestFocus();view.showController();
+            player.setPlayWhenReady(playWhenReady);player.prepare();showPanel(true);
         }catch(Exception e){fallback("无法启动播放器");}
     }
     private void finishEpisode(boolean skippedOutro){
@@ -124,7 +210,7 @@ public class PlayerActivity extends Activity {
         if(!plan.isEmpty()){long d=player.getDuration();if(d>1000){position=d;history.save(plan.get(index),d,d);}}
         if(prefs.autoNext()&&episodeIndex+1<queue.size()){
             int token=generation;handler.post(()->{if(active&&token==generation){episodeIndex++;plan=queue.get(episodeIndex);index=0;position=0;introApplied=false;playWhenReady=true;startCandidate();}});
-        }else{player.pause();banner.setText(skippedOutro?"已跳过片尾":"本集播放完毕");banner.setVisibility(View.VISIBLE);}
+        }else{player.pause();banner.setText(skippedOutro?"已跳过片尾":"本集播放完毕");banner.setVisibility(View.VISIBLE);showPanel(true);}
     }
     private void fallback(String reason){
         if(!active)return;
@@ -138,13 +224,8 @@ public class PlayerActivity extends Activity {
         errorDialog=new AlertDialog.Builder(this).setTitle("暂时无法播放").setMessage(reason+"。已尝试 "+(plan.isEmpty()?1:plan.size())+" 条同集线路。")
           .setPositiveButton("重试",(d,w)->{index=0;startCandidate();}).setNegativeButton("返回选集",(d,w)->finish()).create();errorDialog.show();
     }
-    @Override public boolean onKeyDown(int keyCode,android.view.KeyEvent e){
-        if(keyCode==android.view.KeyEvent.KEYCODE_MEDIA_NEXT&&episodeIndex+1<queue.size()){
-            remember();episodeIndex++;plan=queue.get(episodeIndex);index=0;position=0;introApplied=false;playWhenReady=true;startCandidate();return true;
-        }return super.onKeyDown(keyCode,e);
-    }
     @Override protected void onStart(){super.onStart();active=true;if(view!=null){startCandidate();handler.postDelayed(tick,1000);}}
-    @Override protected void onStop(){remember();active=false;++generation;handler.removeCallbacks(tick);handler.removeCallbacks(watchdog);if(player!=null)playWhenReady=player.getPlayWhenReady();releasePlayer();if(errorDialog!=null)errorDialog.dismiss();super.onStop();}
+    @Override protected void onStop(){remember();active=false;++generation;handler.removeCallbacks(tick);handler.removeCallbacks(watchdog);handler.removeCallbacks(hideControls);if(player!=null)playWhenReady=player.getPlayWhenReady();releasePlayer();if(errorDialog!=null)errorDialog.dismiss();super.onStop();}
     @Override protected void onSaveInstanceState(Bundle out){remember();out.putLong("position",position);out.putBoolean("playWhenReady",player==null?playWhenReady:player.getPlayWhenReady());out.putInt("index",index);out.putInt("episodeIndex",episodeIndex);out.putBoolean("introApplied",introApplied);super.onSaveInstanceState(out);}
     @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus)hide();}
     @Override protected void onDestroy(){active=false;handler.removeCallbacksAndMessages(null);resolver.shutdownNow();releasePlayer();super.onDestroy();}

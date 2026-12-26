@@ -42,4 +42,4 @@ jobs:
       - name: Publish installable preview
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "platform-v0.6.0-preview-${GITHUB_RUN_NUMBER}" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "小迪影视 Platform Preview ${GITHUB_RUN_NUMBER}" --notes "Android platform player fallback, not the Media3 client. Standalone 0.6 preview; platform decoder is a limited fallback. Test signing only."
+        run: gh release create "platform-v0.7.0-preview-${GITHUB_RUN_NUMBER}" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "小迪影视 Platform Preview ${GITHUB_RUN_NUMBER}" --notes "Android platform player fallback, not the Media3 client. Standalone 0.6 preview; platform decoder is a limited fallback. Test signing only."
