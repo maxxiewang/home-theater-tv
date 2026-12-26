@@ -1,0 +1,43 @@
+name: Xiaodi TV 0.8 private test artifact
+on:
+  push:
+    branches: [xiaodi-native-dev]
+    paths:
+      - '.github/workflows/test-xiaodi-08.yml'
+permissions:
+  contents: read
+jobs:
+  test-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Setup Android SDK command-line tools
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Test and build 0.8 Android TV test APK
+        run: gradle -p tv-lite :app:testDebugUnitTest :app:assembleDebug --no-daemon
+      - name: Verify app name, preset and stage APK
+        run: |
+          set -euo pipefail
+          APK=tv-lite/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$APK" > /tmp/badging.txt
+          grep -F "application-label:'小迪影视'" /tmp/badging.txt
+          unzip -p "$APK" assets/default-sources.json | cmp - tv-lite/app/src/main/assets/default-sources.json
+          mkdir -p dist
+          cp "$APK" dist/xiaodi-yingshi-0.8.0-debug.apk
+          (cd dist && sha256sum xiaodi-yingshi-0.8.0-debug.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xiaodi-yingshi-0.8.0-test
+          path: dist/*
+          retention-days: 2
+          if-no-files-found: error

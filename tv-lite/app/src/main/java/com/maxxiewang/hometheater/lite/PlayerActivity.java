@@ -19,6 +19,12 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.common.Tracks;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.TrackSelectionParameters;
+import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -46,7 +52,7 @@ public class PlayerActivity extends Activity {
     private final ExecutorService resolver=Executors.newSingleThreadExecutor();
     private HistoryStore history;private PlaybackPrefs prefs;
     private final List<List<Works.Choice>> queue=new ArrayList<>();private int episodeIndex=0,ticks=0;private boolean introApplied=false;
-    private AlertDialog errorDialog;
+    private AlertDialog errorDialog,controlDialog;
     private final Runnable watchdog=()->{
         if(active&&player!=null&&player.getPlaybackState()==Player.STATE_BUFFERING&&player.getPlayWhenReady())fallback("缓冲超过20秒");
     };
@@ -72,7 +78,7 @@ public class PlayerActivity extends Activity {
         if(state!=null){position=state.getLong("position",position);playWhenReady=state.getBoolean("playWhenReady",true);index=Math.max(0,Math.min(Math.max(0,plan.size()-1),state.getInt("index",0)));introApplied=state.getBoolean("introApplied",false);}
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setTitle(getIntent().getStringExtra("title"));hide();
-        FrameLayout root=new FrameLayout(this);root.setBackgroundColor(Color.BLACK);view=new PlayerView(this);view.setUseController(false);view.setFocusable(true);view.setFocusableInTouchMode(true);root.addView(view,new FrameLayout.LayoutParams(-1,-1));
+        FrameLayout root=new FrameLayout(this);root.setBackgroundColor(Color.BLACK);view=new PlayerView(this);view.setUseController(false);view.setResizeMode(prefs.resizeMode());if(view.getSubtitleView()!=null)view.getSubtitleView().setFractionalTextSize(prefs.subtitleSize());view.setFocusable(true);view.setFocusableInTouchMode(true);root.addView(view,new FrameLayout.LayoutParams(-1,-1));
         view.setOnClickListener(v->showPanel(true));buildPanel(root);
         banner=new TextView(this);banner.setTextSize(17);banner.setTextColor(0xffffffff);banner.setBackgroundColor(0xbf16212b);
         int pad=(int)(12*getResources().getDisplayMetrics().density);banner.setPadding(pad,pad,pad,pad);
@@ -107,7 +113,7 @@ public class PlayerActivity extends Activity {
         playButton=control("暂停",v->togglePlay());buttons.addView(playButton);
         buttons.addView(control("快进 10 秒",v->{shift(10000);applySeek();}));
         nextButton=control("下一集",v->moveEpisode(1));buttons.addView(nextButton);
-        lineButton=control("切换线路",v->switchLine());buttons.addView(lineButton);panel.addView(buttons);
+        lineButton=control("播放线路",v->chooseLine());buttons.addView(lineButton);buttons.addView(control("播放设置",v->showPlaybackSettings()));panel.addView(buttons);
         seekHint=label("遥控器：左右键快退/快进（长按加速） · 确认键播放/暂停 · 上下键显示/选择控制 · 返回隐藏控制栏",13);seekHint.setTextColor(0xffbdd0d9);panel.addView(seekHint);
         root.addView(panel,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
         panel.setVisibility(View.GONE);titleBar.setVisibility(View.GONE);
@@ -133,9 +139,65 @@ public class PlayerActivity extends Activity {
     private void applySeek(){handler.removeCallbacks(commitSeek);long target=pendingSeek;pendingSeek=-1;if(target>=0&&canSeek()){player.seekTo(target);position=target;}updatePanel();keepPanel();}
     private void togglePlay(){if(player==null)return;if(ended){ended=false;player.seekTo(0);}player.setPlayWhenReady(!player.getPlayWhenReady());playWhenReady=player.getPlayWhenReady();updatePanel();keepPanel();}
     private void moveEpisode(int delta){int n=episodeIndex+delta;if(n<0||n>=queue.size())return;remember();episodeIndex=n;plan=queue.get(n);index=0;position=0;introApplied=false;playWhenReady=true;startCandidate();}
-    private void switchLine(){if(plan.size()<2)return;remember();if(player!=null)playWhenReady=player.getPlayWhenReady();index=(index+1)%plan.size();startCandidate();}
+    private void chooseLine(){
+        if(plan.size()<2)return;String[] labels=new String[plan.size()];
+        for(int i=0;i<plan.size();i++){Works.Choice c=plan.get(i);labels[i]=c.film.site.name+" · "+c.ep.flag;}
+        showChoice("选择同集播放线路",labels,index,n->{if(n==index)return;remember();if(player!=null)playWhenReady=player.getPlayWhenReady();index=n;startCandidate();});
+    }
+    private interface ChoiceAction {void select(int index);}
+    private void showChoice(String title,String[] labels,int checked,ChoiceAction action){
+        if(controlDialog!=null&&controlDialog.isShowing())controlDialog.dismiss();
+        handler.removeCallbacks(hideControls);
+        controlDialog=new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(labels,checked,(d,n)->{d.dismiss();action.select(n);}).setNegativeButton("返回",null).create();
+        controlDialog.setOnDismissListener(d->keepPanel());controlDialog.show();
+    }
+    private void showPlaybackSettings(){
+        if(player==null)return;
+        showChoice("播放设置",new String[]{"清晰度","音轨","字幕轨","字幕大小","播放倍速","画面比例"},-1,n->{
+            if(n==0)chooseTrack(C.TRACK_TYPE_VIDEO);else if(n==1)chooseTrack(C.TRACK_TYPE_AUDIO);else if(n==2)chooseTrack(C.TRACK_TYPE_TEXT);else if(n==3)chooseSubtitleSize();else if(n==4)chooseSpeed();else chooseResize();
+        });
+    }
+    private void chooseSpeed(){
+        float[] speeds={.5f,.75f,1f,1.25f,1.5f,2f};String[] labels={"0.5×","0.75×","正常 1×","1.25×","1.5×","2×"};int current=-1;
+        for(int i=0;i<speeds.length;i++)if(Math.abs(prefs.speed()-speeds[i])<.01)current=i;
+        showChoice("播放倍速",labels,current,n->{prefs.setSpeed(speeds[n]);if(player!=null)player.setPlaybackSpeed(speeds[n]);});
+    }
+    private void chooseResize(){
+        int[] modes={AspectRatioFrameLayout.RESIZE_MODE_FIT,AspectRatioFrameLayout.RESIZE_MODE_ZOOM,AspectRatioFrameLayout.RESIZE_MODE_FILL};
+        String[] labels={"原始比例 · 完整画面","等比放大 · 可能裁剪","铺满屏幕 · 可能拉伸"};int current=0;
+        for(int i=0;i<modes.length;i++)if(view.getResizeMode()==modes[i])current=i;
+        showChoice("画面比例",labels,current,n->{prefs.setResizeMode(modes[n]);view.setResizeMode(modes[n]);});
+    }
+    private void chooseSubtitleSize(){
+        float[] sizes={.043f,.0533f,.070f};String[] labels={"小","正常","大"};int current=1;
+        for(int i=0;i<sizes.length;i++)if(Math.abs(prefs.subtitleSize()-sizes[i])<.001)current=i;
+        showChoice("字幕大小",labels,current,n->{prefs.setSubtitleSize(sizes[n]);if(view.getSubtitleView()!=null)view.getSubtitleView().setFractionalTextSize(sizes[n]);});
+    }
+    private static final class TrackPick{
+        final Tracks.Group group;final int index;final boolean off;
+        TrackPick(Tracks.Group group,int index,boolean off){this.group=group;this.index=index;this.off=off;}
+    }
+    private void chooseTrack(int type){
+        final ExoPlayer activePlayer=player;if(activePlayer==null)return;
+        List<String> labels=new ArrayList<>();List<TrackPick> options=new ArrayList<>();
+        labels.add(type==C.TRACK_TYPE_VIDEO?"自动（按网络自适应）":"自动");options.add(new TrackPick(null,-1,false));
+        if(type==C.TRACK_TYPE_TEXT){labels.add("关闭字幕");options.add(new TrackPick(null,-1,true));}
+        int checked=type==C.TRACK_TYPE_TEXT&&activePlayer.getTrackSelectionParameters().disabledTrackTypes.contains(type)?1:0;
+        for(Tracks.Group g:activePlayer.getCurrentTracks().getGroups())if(g.getType()==type)for(int i=0;i<g.length;i++){
+            if(!g.isTrackSupported(i))continue;Format f=g.getTrackFormat(i);
+            String label=type==C.TRACK_TYPE_VIDEO?TvTrackLabels.video(f.width,f.height,f.averageBitrate>0?f.averageBitrate:f.peakBitrate,f.codecs):type==C.TRACK_TYPE_AUDIO?TvTrackLabels.audio(f.language,f.channelCount,f.label):TvTrackLabels.audio(f.language,0,f.label);
+            labels.add(label);options.add(new TrackPick(g,i,false));
+            if(g.isTrackSelected(i)&&activePlayer.getTrackSelectionParameters().overrides.containsKey(g.getMediaTrackGroup()))checked=options.size()-1;
+        }
+        if(options.size()==(type==C.TRACK_TYPE_TEXT?2:1)){Toast.makeText(this,"当前线路没有可选的"+(type==C.TRACK_TYPE_VIDEO?"清晰度":type==C.TRACK_TYPE_AUDIO?"音轨":"字幕"),Toast.LENGTH_LONG).show();}
+        showChoice(type==C.TRACK_TYPE_VIDEO?"清晰度（源实际提供）":type==C.TRACK_TYPE_AUDIO?"切换音轨":"切换字幕",labels.toArray(new String[0]),checked,n->{
+            if(activePlayer!=player||player==null)return;TrackPick pick=options.get(n);
+            TrackSelectionParameters.Builder b=player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type,pick.off);
+            if(pick.group!=null)b.setOverrideForType(new TrackSelectionOverride(pick.group.getMediaTrackGroup(),pick.index));player.setTrackSelectionParameters(b.build());
+        });
+    }
     @Override public boolean dispatchKeyEvent(KeyEvent e){
-        if(errorDialog!=null&&errorDialog.isShowing())return super.dispatchKeyEvent(e);
+        if((errorDialog!=null&&errorDialog.isShowing())||(controlDialog!=null&&controlDialog.isShowing()))return super.dispatchKeyEvent(e);
         int k=e.getKeyCode();boolean lr=k==KeyEvent.KEYCODE_DPAD_LEFT||k==KeyEvent.KEYCODE_DPAD_RIGHT;
         boolean mediaSeek=k==KeyEvent.KEYCODE_MEDIA_REWIND||k==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD;
         boolean center=k==KeyEvent.KEYCODE_DPAD_CENTER||k==KeyEvent.KEYCODE_ENTER||k==KeyEvent.KEYCODE_NUMPAD_ENTER;
@@ -225,7 +287,7 @@ public class PlayerActivity extends Activity {
           .setPositiveButton("重试",(d,w)->{index=0;startCandidate();}).setNegativeButton("返回选集",(d,w)->finish()).create();errorDialog.show();
     }
     @Override protected void onStart(){super.onStart();active=true;if(view!=null){startCandidate();handler.postDelayed(tick,1000);}}
-    @Override protected void onStop(){remember();active=false;++generation;handler.removeCallbacks(tick);handler.removeCallbacks(watchdog);handler.removeCallbacks(hideControls);if(player!=null)playWhenReady=player.getPlayWhenReady();releasePlayer();if(errorDialog!=null)errorDialog.dismiss();super.onStop();}
+    @Override protected void onStop(){remember();active=false;++generation;handler.removeCallbacks(tick);handler.removeCallbacks(watchdog);handler.removeCallbacks(hideControls);if(player!=null)playWhenReady=player.getPlayWhenReady();releasePlayer();if(errorDialog!=null)errorDialog.dismiss();if(controlDialog!=null)controlDialog.dismiss();super.onStop();}
     @Override protected void onSaveInstanceState(Bundle out){remember();out.putLong("position",position);out.putBoolean("playWhenReady",player==null?playWhenReady:player.getPlayWhenReady());out.putInt("index",index);out.putInt("episodeIndex",episodeIndex);out.putBoolean("introApplied",introApplied);super.onSaveInstanceState(out);}
     @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus)hide();}
     @Override protected void onDestroy(){active=false;handler.removeCallbacksAndMessages(null);resolver.shutdownNow();releasePlayer();super.onDestroy();}
