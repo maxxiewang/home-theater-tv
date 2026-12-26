@@ -39,6 +39,10 @@ jobs:
       - name: Stage installable APK
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging tv-lite/app/build/outputs/apk/debug/app-debug.apk | grep -F "application-label:'小迪影视'"
+          if [[ -f tv-lite/app/src/main/assets/default-sources.json ]]; then
+            unzip -p tv-lite/app/build/outputs/apk/debug/app-debug.apk assets/default-sources.json | cmp - tv-lite/app/src/main/assets/default-sources.json
+            python3 -c 'import json; d=json.load(open("tv-lite/app/src/main/assets/default-sources.json")); assert len(d["sites"]) > 0; print("Bundled catalog sources:", len(d["sites"]))'
+          fi
           mkdir -p dist
           cp tv-lite/app/build/outputs/apk/debug/app-debug.apk dist/xiaodi-yingshi-0.6.0-debug.apk
           (cd dist && sha256sum xiaodi-yingshi-0.6.0-debug.apk > SHA256SUMS)
@@ -65,4 +69,4 @@ jobs:
         run: |
           set -euo pipefail
           TAG="lite-v0.6.0-preview-${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "小迪影视 0.6.0 preview ${GITHUB_RUN_NUMBER}" --notes "Test APK; uses standard Media3. QR pairing, favorites and update checks, auto-next and per-show skip controls, local TMDB trends, source filtering and safe playback headers, type 0 XML and type 1/4 JSON direct sources. Debug signature may differ on subsequent runs."
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "小迪影视 0.6.0 preview ${GITHUB_RUN_NUMBER}" --notes "Test APK; uses standard Media3. First-launch preset catalog selection, QR pairing, favorites and update checks, auto-next and per-show skip controls, local TMDB trends, source filtering and safe playback headers, type 0 XML and type 1/4 JSON direct sources. Debug signature may differ on subsequent runs."
