@@ -4,6 +4,8 @@ on:
     branches: [fongmi]
     paths:
       - 'tv-lite/platform-player/**'
+      - 'tv-lite/app/src/main/AndroidManifest.xml'
+      - 'tv-lite/app/src/main/java/com/maxxiewang/hometheater/lite/**'
       - 'tv-lite/build-platform.sh'
       - '.github/workflows/platform-apk.yml'
   workflow_dispatch:
@@ -40,4 +42,4 @@ jobs:
       - name: Publish installable preview
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "platform-v0.6.0-preview-${GITHUB_RUN_NUMBER}" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "家庭影视 Platform Preview ${GITHUB_RUN_NUMBER}" --notes "Android platform player fallback, not the Media3 client. Standalone 0.6 preview; platform decoder is a limited fallback. Test signing only."
+        run: gh release create "platform-v0.6.0-preview-${GITHUB_RUN_NUMBER}" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "小迪影视 Platform Preview ${GITHUB_RUN_NUMBER}" --notes "Android platform player fallback, not the Media3 client. Standalone 0.6 preview; platform decoder is a limited fallback. Test signing only."

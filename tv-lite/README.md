@@ -1,4 +1,4 @@
-# 家庭影视 Lite · Android TV 预览版
+# 小迪影视 · Android TV 预览版
 
 这是同仓库中不依赖 FongMi 私有构建 AAR 的独立测试客户端，使用公开 Android Media3，**不是原版 FongMi 的全部功能移植**。面向 Android 7.0+ 的电视遥控器。
 

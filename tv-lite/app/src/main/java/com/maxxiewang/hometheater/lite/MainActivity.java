@@ -78,11 +78,11 @@ public class MainActivity extends Activity {
         super.onCreate(state);history=new HistoryStore(this);favorites=new Favorites(this);tmdb=new TmdbClient(getPreferences(MODE_PRIVATE).getString("tmdb_token",""));getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         LinearLayout root=vertical();root.setPadding(dp(20),dp(10),dp(20),dp(10));root.setBackgroundColor(BG);
         LinearLayout masthead=horizontal();
-        TextView heading=text("家庭影视",24);heading.setTextColor(ACCENT);heading.setTypeface(null,Typeface.BOLD);
+        TextView heading=text("小迪影视",24);heading.setTextColor(ACCENT);heading.setTypeface(null,Typeface.BOLD);
         masthead.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
         homeButton=button("推荐首页",v->loadHome(false));trendingButton=button("热榜",v->loadHome(true));healthButton=button("片源状态",v->showHealth());
         masthead.addView(homeButton);masthead.addView(button("我的",v->new AlertDialog.Builder(this).setTitle("我的影视").setItems(new String[]{"观看记录","收藏与追更","配置 TMDB 榜单"},(d,n)->{if(n==0)showHistory();else if(n==1)showFavorites(true);else tmdbSettings();}).setNegativeButton("关闭",null).show()));masthead.addView(trendingButton);masthead.addView(healthButton);
-        masthead.addView(button("关于",v->new AlertDialog.Builder(this).setTitle("关于 家庭影视 Lite")
+        masthead.addView(button("关于",v->new AlertDialog.Builder(this).setTitle("关于 小迪影视")
             .setMessage("本应用仅播放已获授权的直连媒体。\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\n\n热榜只提供影片信息，点击后搜索现有片源。开放经典电影资料来自 Wikimedia Commons，权利标记见档案页。")
             .setPositiveButton("确定",null).show()));root.addView(masthead);
         LinearLayout tools=horizontal();sourceButton=button("选择片源",this::chooseSource);
