@@ -28,8 +28,14 @@ jobs:
       - name: Install Android SDK if needed
         shell: bash
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Check Maven Central connectivity
+        shell: bash
+        run: |
+          for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+            curl --silent --show-error --location --max-time 15 --output /dev/null --write-out "%{http_code} %{url_effective}\n" "$base/org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.9.20/kotlin-stdlib-jdk8-1.9.20.pom" || true
+          done
       - name: Test and build standard Media3 Android TV preview
-        run: gradle -p tv-lite :app:testDebugUnitTest :app:assembleDebug --no-daemon
+        run: gradle -p tv-lite :app:testDebugUnitTest :app:assembleDebug --no-daemon --refresh-dependencies
       - name: Stage installable APK
         run: |
           mkdir -p dist
