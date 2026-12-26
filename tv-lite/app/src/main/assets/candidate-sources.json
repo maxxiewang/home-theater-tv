@@ -1,0 +1,9 @@
+{
+  "sites": [
+    {"key":"extra-ruyi","name":"如意","type":1,"api":"https://cj.rycjapi.com/api.php/provide/vod","searchable":1},
+    {"key":"extra-feifan","name":"非凡","type":1,"api":"https://api.ffzyapi.com/api.php/provide/vod","searchable":1},
+    {"key":"extra-subo","name":"速播","type":1,"api":"https://subocaiji.com/api.php/provide/vod","searchable":1},
+    {"key":"extra-jisu","name":"极速","type":1,"api":"https://jszyapi.com/api.php/provide/vod","searchable":1}
+  ],
+  "notice":"仅为目录和关键词检索兼容性候选，实际播放和授权未验证。未启用前不会请求这些目录；用户有授权才可启用。"
+}

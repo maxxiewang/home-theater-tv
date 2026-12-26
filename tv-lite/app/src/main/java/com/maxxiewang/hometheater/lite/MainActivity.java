@@ -58,7 +58,8 @@ public class MainActivity extends Activity {
         @Override protected int sizeOf(String key,Bitmap b){return b.getByteCount();}
     };
     private volatile int generation=0;private volatile boolean dead=false;
-    private List<CatalogClient.Site> sites=Collections.emptyList();
+    private List<CatalogClient.Site> sites=Collections.emptyList(),baseSites=Collections.emptyList();
+    private java.util.Set<String> extensionKeys=Collections.emptySet();
     private List<CatalogClient.Category> categories=Collections.emptyList();
     private int selected=0,page=1,pageCount=1;private String category="",categoryName="全部";
     private boolean searchMode=false,homeMode=false;
@@ -202,9 +203,44 @@ public class MainActivity extends Activity {
         for(Map.Entry<String,Button> e:navigation.entrySet())e.getValue().setSelected(e.getKey().equals(tab));
     }
     private void showMy(){
-        new AlertDialog.Builder(this).setTitle("我的").setItems(new String[]{"继续观看 / 历史","我的收藏","热榜（TMDB）","设置"},(d,n)->{
-            if(n==0)showHistory();else if(n==1)showFavorites(true);else if(n==2){if(tmdb.enabled()||!recommendations.isEmpty())loadHome(true);else tmdbSettings();}else showSettings();
+        new AlertDialog.Builder(this).setTitle("我的").setItems(new String[]{"继续观看 / 历史","我的收藏","扩展片源","热榜（TMDB）","设置"},(d,n)->{
+            if(n==0)showHistory();else if(n==1)showFavorites(true);else if(n==2)showCandidateSources();else if(n==3){if(tmdb.enabled()||!recommendations.isEmpty())loadHome(true);else tmdbSettings();}else showSettings();
         }).setNegativeButton("返回",null).show();
+    }
+    private List<CatalogClient.Site> candidateCatalog(){
+        try(InputStream in=getAssets().open("candidate-sources.json");ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){if(out.size()+n>65536)throw new java.io.IOException("候选目录过大");out.write(buf,0,n);}
+            return CatalogClient.parseConfig(new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8))).sites;
+        }catch(Exception e){return Collections.emptyList();}
+    }
+    private java.util.Set<String> enabledCandidates(){
+        java.util.Set<String> keys=new java.util.HashSet<>();
+        try{JSONArray a=new JSONArray(getPreferences(MODE_PRIVATE).getString("enabled_candidate_sources","[]"));for(int i=0;i<a.length();i++)keys.add(a.getString(i));}catch(Exception ignored){}
+        return keys;
+    }
+    private void refreshCandidateOverlay(){
+        CandidateSources.Selection s=CandidateSources.merge(baseSites,candidateCatalog(),enabledCandidates());sites=s.sites;extensionKeys=s.extraKeys;
+    }
+    private void showCandidateSources(){
+        List<CatalogClient.Site> candidates=candidateCatalog();
+        if(candidates.isEmpty()){Toast.makeText(this,"没有可用扩展目录",Toast.LENGTH_SHORT).show();return;}
+        java.util.Set<String> enabled=enabledCandidates();
+        String[] labels=new String[candidates.size()];boolean[] checked=new boolean[candidates.size()];
+        for(int i=0;i<candidates.size();i++){CatalogClient.Site c=candidates.get(i);labels[i]=c.name+" · 目录检索通过 / 播放未验证";checked[i]=enabled.contains(c.key);}
+        new AlertDialog.Builder(this).setTitle("扩展片源 · 仅限已获授权使用")
+            .setMultiChoiceItems(labels,checked,(dialog,which,value)->checked[which]=value)
+            .setPositiveButton("启用所选（已授权）",(d,w)->applyCandidateChoice(candidates,checked))
+            .setNeutralButton("全部启用（已授权）",(d,w)->{java.util.Arrays.fill(checked,true);applyCandidateChoice(candidates,checked);})
+            .setNegativeButton("取消",null).show();
+    }
+    private void applyCandidateChoice(List<CatalogClient.Site> candidates,boolean[] checked){
+        JSONArray keys=new JSONArray();for(int i=0;i<candidates.size();i++)if(checked[i])keys.put(candidates.get(i).key);
+        getPreferences(MODE_PRIVATE).edit().putString("enabled_candidate_sources",keys.toString()).apply();
+        refreshCandidateOverlay();searchScope="";scopeButton.setText("全部源");sourceHealth.clear();homeCache.clear();homeCacheTime.clear();
+        selected=0;category="";categoryName="全部";categories=Collections.emptyList();
+        if(!sites.isEmpty()){sourceButton.setText(sites.get(0).name);categoryButton.setText("全部");controls();loadHome(false);}
+        else loadStartupSources(false);
+        Toast.makeText(this,"扩展源参与全源搜索，不影响首页加载",Toast.LENGTH_LONG).show();
     }
     private void showSettings(){
         new AlertDialog.Builder(this).setTitle("设置 · 小迪影视").setItems(new String[]{"选择片源 / 分类","配置片源","检查片源状态","刷新首页","配置 TMDB 热榜","关于"},(d,n)->{
@@ -448,7 +484,7 @@ public class MainActivity extends Activity {
         AlertDialog d=new AlertDialog.Builder(this).setTitle("手动添加授权接口").setView(fields).setPositiveButton("添加",null).setNegativeButton("取消",null).create();
         d.setOnShowListener(x->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String url=api.getText().toString().trim(),label=name.getText().toString().trim();if(!CatalogClient.http(url)||label.isEmpty()){api.setError("请填写名称及完整 HTTP(S) API");return;}
-            try{JSONArray a=new JSONArray();for(CatalogClient.Site s:sites)a.put(Works.siteJson(s));
+            try{JSONArray a=new JSONArray();for(CatalogClient.Site s:baseSites)a.put(Works.siteJson(s));
                 a.put(new JSONObject().put("key","manual-"+System.currentTimeMillis()).put("name",label).put("type",new int[]{1,0,4}[type.getSelectedItemPosition()]).put("api",url).put("searchable",1));
                 JSONObject config=new JSONObject().put("sites",a);if(!recommendations.isEmpty())config.put("recommendations_url",recommendations);
                 d.dismiss();loadLocal(config.toString(),true);
@@ -518,7 +554,7 @@ public class MainActivity extends Activity {
     }
     private void applyConfig(CatalogClient.Config cfg,int token,String url,String local,boolean save){
         if(stale(token))return;
-        sites=cfg.sites;recommendations=cfg.recommendations;searchScope="";scopeButton.setText("全部源");sourceHealth.clear();homeCache.clear();homeCacheTime.clear();selected=0;
+        baseSites=cfg.sites;refreshCandidateOverlay();recommendations=cfg.recommendations;searchScope="";scopeButton.setText("全部源");sourceHealth.clear();homeCache.clear();homeCacheTime.clear();selected=0;
         try{
             JSONArray cached=new JSONArray();for(CatalogClient.Site site:cfg.sites)cached.put(Works.siteJson(site));
             JSONObject c=new JSONObject().put("sites",cached);if(!cfg.recommendations.isEmpty())c.put("recommendations_url",cfg.recommendations);
@@ -609,6 +645,7 @@ public class MainActivity extends Activity {
                     List<CatalogClient.Film> batch=Collections.emptyList();
                     try{
                         SearchPage r=f.get();
+                        if(r.number==1)runOnUiThread(()->{if(!stale(token))sourceHealth.put(r.site.key,r.page==null?"检索失败 / 超时":"检索响应 · "+r.page.films.size()+" 条（仅目录）");});
                         if(r.page==null)coverage.failed(r.site,r.number);
                         else{
                             SearchCoverage.Batch accepted=coverage.accept(r.site,r.number,r.page);
@@ -649,9 +686,9 @@ public class MainActivity extends Activity {
         d.show();
     }
     private void showHealth(){
-        StringBuilder b=new StringBuilder("只检查目录是否可访问，不代表视频一定能播放。\n");
+        StringBuilder b=new StringBuilder("只检查目录或关键词是否有响应，不代表视频一定能播放。\n");
         for(CatalogClient.Site site:sites)
-            b.append("\n").append(site.name).append("：").append(sourceHealth.containsKey(site.key)?sourceHealth.get(site.key):"未检查");
+            b.append("\n").append(site.name).append("：").append(sourceHealth.containsKey(site.key)?sourceHealth.get(site.key):extensionKeys.contains(site.key)?"扩展源 · 待检索":"未检查");
         new AlertDialog.Builder(this).setTitle("片源状态").setMessage(b.toString())
             .setPositiveButton("重新检查首页",(d,w)->{homeCache.clear();homeCacheTime.clear();loadHome(false);}).setNegativeButton("关闭",null).show();
     }
@@ -711,7 +748,7 @@ public class MainActivity extends Activity {
         }
 
         List<CatalogClient.Site> snapshot=new ArrayList<>();
-        if(!realTrending){for(CatalogClient.Site site:sites){if(snapshot.size()>=24)break;snapshot.add(site);}sourceHealth.clear();}
+        if(!realTrending){for(CatalogClient.Site site:sites){if(extensionKeys.contains(site.key))continue;if(snapshot.size()>=24)break;snapshot.add(site);}sourceHealth.clear();}
         String rec=genre.equals("综艺")?"":recommendations;final TmdbClient direct=tmdb;
         List<String> trends=direct.enabled()?(genre.equals("综艺")?Collections.singletonList("variety"):genre.equals("电影")?Collections.singletonList("movie"):genre.equals("剧集")?Collections.singletonList("tv"):java.util.Arrays.asList("movie","tv","variety")):rec.isEmpty()?Collections.emptyList():genre.equals("电影")?Collections.singletonList("movie"):genre.equals("剧集")?Collections.singletonList("tv"):java.util.Arrays.asList("movie","tv");
         int extra=(!trendingOnly&&genre.isEmpty())?Math.min(4,snapshot.size())*3:0;
@@ -770,7 +807,7 @@ public class MainActivity extends Activity {
                 if(!successful.isEmpty()){homeCache.put(cacheKey,new ArrayList<>(successful));homeCacheTime.put(cacheKey,System.currentTimeMillis());}
                 if(!realTrending)sortUnified("",true,false);chooseHero();refreshRailFocus();
                 if(heroWork==null){if(workCount()==0&&cards.size()>0)hero.setVisibility(View.GONE);heroTitle.setText("暂时没有可展示内容");heroDescription.setText("请在「我的」中检查片源，或使用搜索。");}
-                status.setText(homeLabel+" · "+workCount()+" 部 / "+n+" 条 · "+(d-f)+"/"+total+" 目录成功"+(f>0?" · "+f+" 失败":"")+(d<total?" · "+(total-d)+" 超时":"")+(n==0?" · 暂无可展示内容":"")+(realTrending?" · 热榜仅用于检索":sites.size()>snapshot.size()?" · 首页最多展示24个源":"")+(recommendations.isEmpty()&&!direct.enabled()&&genre.isEmpty()?" · 可配置 TMDB 热榜":""));
+                status.setText(homeLabel+" · "+workCount()+" 部 / "+n+" 条 · "+(d-f)+"/"+total+" 目录成功"+(f>0?" · "+f+" 失败":"")+(d<total?" · "+(total-d)+" 超时":"")+(n==0?" · 暂无可展示内容":"")+(realTrending?" · 热榜仅用于检索":sites.size()>snapshot.size()?" · 扩展源参与搜索":"")+(recommendations.isEmpty()&&!direct.enabled()&&genre.isEmpty()?" · 可配置 TMDB 热榜":""));
             }});
         });
     }

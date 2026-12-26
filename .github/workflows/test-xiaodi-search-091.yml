@@ -38,6 +38,7 @@ jobs:
           grep -F "drawable/logo" /tmp/resources.txt
           grep -F "drawable/banner" /tmp/resources.txt
           unzip -p "$APK" assets/default-sources.json | cmp - tv-lite/app/src/main/assets/default-sources.json
+          unzip -p "$APK" assets/candidate-sources.json | cmp - tv-lite/app/src/main/assets/candidate-sources.json
           mkdir -p dist
           cp "$APK" dist/xiaodi-yingshi-0.9.1-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" > dist/signature.txt
@@ -139,18 +140,32 @@ jobs:
           sleep 2
           adb shell uiautomator dump /sdcard/ui.xml >/dev/null
           adb pull /sdcard/ui.xml ui-preview/search-entry.xml >/dev/null
-          # Use the app's own remote keyboard; avoid invoking an external IME.
+          # The TV emulator has no touch input. Exercise actual D-pad key navigation.
           python3 - <<'PYTEST'
           import subprocess,xml.etree.ElementTree as E,re,time
-          nodes=list(E.parse("ui-preview/search-entry.xml").iter("node"))
-          def tap(node):
-              a,b,c,d=map(int,re.findall(r"\d+",node.get("bounds")))
-              subprocess.run(["adb","shell","input","tap",str((a+c)//2),str((b+d)//2)],check=True)
-              time.sleep(.15)
-          for letter in "PAGEPROBE":
-              tap(next(n for n in nodes if n.get("text")==letter and n.get("clickable")=="true"))
-          search=[n for n in nodes if n.get("text")=="搜索" and n.get("clickable")=="true"]
-          tap(max(search,key=lambda n:int(re.findall(r"\d+",n.get("bounds"))[0])))
+          def key(k):
+              subprocess.run(["adb","shell","input","keyevent",str(k)],check=True);time.sleep(.18)
+          def nodes():
+              subprocess.run(["adb","shell","uiautomator","dump","/sdcard/ui.xml"],check=True,stdout=subprocess.DEVNULL)
+              subprocess.run(["adb","pull","/sdcard/ui.xml","ui-preview/search-input.xml"],check=True,stdout=subprocess.DEVNULL)
+              return list(E.parse("ui-preview/search-input.xml").iter("node"))
+          def focused(ns):return next(n for n in ns if n.get("focused")=="true")
+          def bounds(n):return tuple(map(int,re.findall(r"\d+",n.get("bounds"))))
+          ns=nodes();assert focused(ns).get("text")=="A",focused(ns).attrib
+          key(23);key(22);key(23);key(22);key(23)
+          ns=nodes()
+          assert any(n.get("class")=="android.widget.EditText" and n.get("text")=="abc" for n in ns),[(n.get("text"),n.get("focused")) for n in ns if n.get("focused")=="true" or n.get("class")=="android.widget.EditText"]
+          # Move toward the bottom-row search action, rather than the top navigation tab.
+          target=max([n for n in ns if n.get("text")=="搜索" and n.get("clickable")=="true"],key=lambda n:bounds(n)[1])
+          for _ in range(12):
+              ns=nodes();cur=focused(ns)
+              if bounds(cur)==bounds(target):key(23);break
+              a,b,c,d=bounds(cur);x,y,z,w=bounds(target)
+              if (b+d)//2 < (y+w)//2-12:key(20)
+              elif (b+d)//2 > (y+w)//2+12:key(19)
+              elif (a+c)//2 < (x+z)//2:key(22)
+              else:key(21)
+          else:raise AssertionError("could not navigate to keyboard search action")
           PYTEST
           for i in $(seq 1 15); do
             sleep 2
@@ -160,6 +175,21 @@ jobs:
             if python3 tv-lite/tests/verify_preview.py ui-preview/search.xml search; then break; fi
           done
           python3 tv-lite/tests/verify_preview.py ui-preview/search.xml search
+          # Return to default Home focus; navigate to My, then the extensions list by D-pad.
+          adb shell am force-stop "$PKG"
+          adb shell am start -n "$PKG/.MainActivity"
+          sleep 6
+          for i in 1 2 3 4; do adb shell input keyevent 22; sleep .2; done
+          adb shell input keyevent 23
+          sleep 1
+          adb shell input keyevent 20
+          adb shell input keyevent 20
+          adb shell input keyevent 23
+          sleep 1
+          adb shell uiautomator dump /sdcard/ui.xml >/dev/null
+          adb pull /sdcard/ui.xml ui-preview/candidates.xml >/dev/null
+          adb exec-out screencap -p > ui-preview/candidates.png
+          python3 tv-lite/tests/verify_preview.py ui-preview/candidates.xml candidates
           adb logcat -d -s AndroidRuntime > ui-preview/android-runtime.txt
           ! grep -F 'FATAL EXCEPTION' ui-preview/android-runtime.txt
       - uses: actions/upload-artifact@v4

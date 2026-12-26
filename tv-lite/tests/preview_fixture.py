@@ -49,7 +49,7 @@ class Handler(BaseHTTPRequestHandler):
             if q.get("ids"):rows=[r for r in rows if r["vod_id"] in q["ids"][0].split(",")]
             page=int(q.get("pg",["1"])[0]);pagecount=1
             if q.get("wd"):
-                if q["wd"][0]=="pageprobe":
+                if q["wd"][0] in ("pageprobe","abc"):
                     rows=DATA[(page-1)*2:page*2];pagecount=3
                 else:rows=[r for r in rows if q["wd"][0] in r["vod_name"]]
             obj={"class":[{"type_id":k,"type_name":v} for k,v in CATEGORIES.items()],"list":rows,"page":page,"pagecount":pagecount}

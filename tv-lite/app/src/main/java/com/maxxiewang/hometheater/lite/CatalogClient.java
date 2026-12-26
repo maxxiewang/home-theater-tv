@@ -83,10 +83,11 @@ final class CatalogClient {
         return b.toString();
     }
     static byte[] bytes(String url,int limit) throws Exception {return bytes(url,limit,Collections.emptyMap());}
-    static byte[] bytes(String url,int limit,Map<String,String> headers) throws Exception {
+    static byte[] bytes(String url,int limit,Map<String,String> headers) throws Exception {return bytes(url,limit,headers,12000);}
+    private static byte[] bytes(String url,int limit,Map<String,String> headers,int timeout) throws Exception {
         if(!http(url))throw new IOException("不支持此地址");
         HttpURLConnection c=(HttpURLConnection)URI.create(url).toURL().openConnection();
-        c.setConnectTimeout(5000);c.setReadTimeout(12000);c.setInstanceFollowRedirects(true);
+        c.setConnectTimeout(5000);c.setReadTimeout(timeout);c.setInstanceFollowRedirects(true);
         c.setRequestProperty("Accept","*/*");c.setRequestProperty("User-Agent","HomeTheaterLite/0.6.0");
         for(Map.Entry<String,String> h:headers.entrySet())c.setRequestProperty(h.getKey(),h.getValue());
         try {
@@ -108,6 +109,10 @@ final class CatalogClient {
     static JSONObject get(String url,Map<String,String> params) throws Exception {return get(url,params,Collections.emptyMap());}
     static JSONObject get(String url,Map<String,String> params,Map<String,String> headers) throws Exception {
         String data=new String(bytes(makeUrl(url,params),MAX_RESPONSE,headers),StandardCharsets.UTF_8);
+        return parseResponse(data);
+    }
+    private static JSONObject getSite(Site s,Map<String,String> params)throws Exception {
+        String data=new String(bytes(makeUrl(s.api,params),MAX_RESPONSE,s.headers,CandidateSources.slowerCatalog(s)?28000:12000),StandardCharsets.UTF_8);
         return parseResponse(data);
     }
     // MacCMS XML: convert catalog and episode fields to the same internal JSON contract.
@@ -193,16 +198,16 @@ final class CatalogClient {
         if(!keyword.isEmpty()){params.put("wd",keyword);params.put("quick","false");params.put("pg",Integer.toString(page));}
         else if(!category.isEmpty()){params.put("ac",s.type==0?"videolist":"detail");params.put("t",category);params.put("pg",Integer.toString(page));}
         else if(s.type==4){params.put("filter","true");}else{params.put("ac","list");params.put("pg",Integer.toString(page));}
-        JSONObject data=get(s.api,params,s.headers);
+        JSONObject data=getSite(s,params);
         if(data.optJSONArray("list")==null && data.optJSONArray("class")==null)
             throw new IOException("接口没有有效影视目录");
         Page result=parsePage(s,data,page);
-        if(posters && s.type!=4 && !result.films.isEmpty() && result.films.get(0).pic.isEmpty()){
+        if(posters && s.type!=4 && !(CandidateSources.slowerCatalog(s)&&!keyword.isEmpty()) && !result.films.isEmpty() && result.films.get(0).pic.isEmpty()){
             Map<String,String> details=new LinkedHashMap<>();details.put("ac",s.type==0?"videolist":"detail");
             List<String> ids=new ArrayList<>();for(Film film:result.films){if(ids.size()>=40)break;ids.add(film.id);}
             try{
                 details.put("ids",joinWith(",",ids));
-                Page expanded=parsePage(s,get(s.api,details,s.headers),page);
+                Page expanded=parsePage(s,getSite(s,details),page);
                 Map<String,Film> byId=new LinkedHashMap<>();for(Film f:expanded.films)byId.put(f.id,f);
                 List<Film> merged=new ArrayList<>();for(Film f:result.films)merged.add(byId.containsKey(f.id)?byId.get(f.id):f);
                 result=new Page(result.categories,merged,result.page,result.pageCount);
@@ -292,7 +297,7 @@ final class CatalogClient {
     static Film detail(Film summary) throws Exception {
         if(summary.site.type==9)throw new IOException("热榜仅用于查找已授权片源");
         Map<String,String> params=new LinkedHashMap<>();params.put("ac",summary.site.type==0?"videolist":"detail");params.put("ids",summary.id);
-        Page p=parsePage(summary.site,get(summary.site.api,params,summary.site.headers),1);
+        Page p=parsePage(summary.site,getSite(summary.site,params),1);
         for(Film film:p.films)if(summary.id.equals(film.id))return film;
         throw new IOException("该影片无匹配详情");
     }
@@ -339,7 +344,7 @@ final class CatalogClient {
         if(s.type==9)throw new IOException("热榜仅提供影片信息");
         if(s.type==0||s.type==1){if(!http(episode.id))throw new IOException("当前线路不是直接 HTTP(S) 媒体地址");return new Playback(episode.id,s.headers);}
         Map<String,String> params=new LinkedHashMap<>();params.put("play",episode.id);params.put("flag",episode.flag);
-        JSONObject result=get(s.api,params,s.headers);
+        JSONObject result=getSite(s,params);
         if(result.optInt("parse",0)!=0||result.optInt("jx",0)!=0)throw new IOException("该线路要求网页解析；仅支持授权直连");
         String url=directUrl(result.opt("url"));if(url.isEmpty())throw new IOException("没有可直接播放的地址");
         Map<String,String> headers=new LinkedHashMap<>(s.headers);headers.putAll(safeHeaders(result.opt("header")));

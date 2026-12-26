@@ -20,4 +20,9 @@ elif sys.argv[2]=="detail":
     assert "第1集" in labels,joined
 elif sys.argv[2]=="search":
     assert "6 部" in joined and "12 条" in joined and "2/2 源响应" in joined and "6 页" in joined,joined
+elif sys.argv[2]=="candidates":
+    for label in ("如意","非凡","速播","极速"):
+        node=next((n for n in root.iter("node") if n.get("text","").startswith(label+" · 目录检索通过")),None)
+        assert node is not None,joined
+        assert node.get("checked")=="false",joined
 print(sys.argv[2],"native view assertions passed")
