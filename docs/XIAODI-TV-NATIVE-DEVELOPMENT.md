@@ -20,3 +20,12 @@
 
 ## 实际依赖源码树比对
 对社区锁定分支 `media/release-1.11.0-alpha01-fongmi` 做了浅克隆，仅检索源码树，HEAD 已核对为 `e3e922d5c01bc0b564849940fe589daf37360d15`。当前 TV 的 216 个去重 Media3 import 中，111 个能按 Java/Kotlin 源文件名对应，105 个未直接对应（嵌套类、生成类或源码路径差异可能影响计数；不是编译错误计数）。缺项包括 MpvPlayer、MpvAndroidOptions、ChapterNavigation、DecoderMode、DolbyVisionOutputPolicy、FfmpegMotionInterpolationController 等原版定制接口。不能把该社区归档当作 5.9.x 的可替换 AAR。若无法取得当前完整定制依赖，应优先评估有可重现构建依赖的较早 FongMi 原生基线，而不是继续重复实现成熟客户端。
+
+## 进一步确认（2026-12-26）
+- 上游作者在 https://github.com/FongMi/TV/issues/817 明确说明定制播放器库未开源；https://github.com/FongMi/TV/issues/838 也记录了 5.9.3 缺失同一批依赖。故不将当前完整 app 宣称为可构建。
+- 官方 5.6.0 commit 1a19fee278fa2234da725d61a53bf59b69fe9127 可以取得；比对它的 94 个 Media3 import，档案源码中直接找到 82 个；加入 WebHTV main revision 6dfb28b8127631207a780a574b85b53dcc4f1981 自有 MPV Java 源码后找到 84 个，仍有 10 个直接类名未对应。只读解包核对社区 common/exoplayer/ui 三个 AAR 的 class inventory，缺失的关键定制类仍未出现；common / exoplayer 的 SHA256 与社区 lock 匹配。此结果说明不能直接将它们替换到当前 5.9.x，旧 5.6.0 也仍需适配。社区 WebHTV 原生实现是后续候选，不采用其 WebHome、远程管理或未审核依赖作为默认方案。
+
+## 可编译 TV 客户端功能迁移
+- 从原 FongMi TV 搜索流程继承遥控器字母/数字键盘、拼音联想、热门词入口、搜索历史、麦克风和手机输入概念。使用用户主动打开的搜索页，300ms 请求防抖、代次标记避免过期结果覆盖，联网联想可关闭；不支持时采用本地已加载标题和搜索记录。没有账号或访问令牌。当前公网实测：爱奇艺 `xiren` 联想 HTTP 200 命中近期电视综艺标题，360 热词 HTTP 403，故保留本地回退，不宣称热词接口可用。
+- 应用内部 SpeechRecognizer 仅在用户选择语音之后请求麦克风权限，识别服务缺失时回退系统识别 Intent 和手机扫码，不在后台录音，不保证雷鸟系统小T键能被第三方截获。
+- 全部 tv-lite Java（Media3 和平台备用客户端分别编译）通过 Android API 35 stub 符号检查，25 项 JVM 单元测试通过；原生完整 app 的 HomeShelf 分类单测也通过（共 1 项），XML 与配置校验通过。没有生成 APK、没有运行真机，也没有触发 Actions。

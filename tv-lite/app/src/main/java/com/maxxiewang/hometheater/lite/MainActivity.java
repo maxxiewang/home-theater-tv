@@ -10,6 +10,12 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.RecognitionListener;
+import android.speech.SpeechRecognizer;
+import android.speech.RecognizerIntent;
+import android.content.pm.PackageManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.InputStream;
@@ -63,12 +69,20 @@ public class MainActivity extends Activity {
     private final java.util.Map<String,WorkCard> cards=new java.util.LinkedHashMap<>();
     private HistoryStore history;private Favorites favorites;private TmdbClient tmdb;private PairServer pairing;private AlertDialog pairDialog;
     private int minYear=0;private double minRating=0;private String areaFilter="";
-    private static final int PICK_CONFIG=410, VOICE_SEARCH=411;
+    private static final int PICK_CONFIG=410, VOICE_SEARCH=411, VOICE_PERMISSION=412;
     private LinearLayout sidebar,searchPane,browseBar,footer,shelves,content;
     private TextView screenTitle,heroTitle,heroMeta,heroDescription;private ImageView heroPoster;private FrameLayout hero;
-    private Button heroAction,settingsButton,searchNav;private Works.Work heroWork;private String heroUrl="",currentSection="首页";private boolean searchingUi=false;
+    private Button heroAction,settingsButton,searchNav,firstKey,onlineSuggestButton;private Works.Work heroWork;private String heroUrl="",currentSection="首页";private boolean searchingUi=false;
     private final Map<String,Button> navigation=new java.util.LinkedHashMap<>();
     private final Map<String,Rail> rails=new java.util.LinkedHashMap<>();
+    private final java.util.LinkedHashSet<String> knownTitles=new java.util.LinkedHashSet<>();
+    private List<String> recentSearches=new ArrayList<>(),lastLocalSuggestions=Collections.emptyList();
+    private LinearLayout searchAssistPane;private GridLayout suggestionGrid;private TextView suggestStatus;
+    private boolean composingSearch=false,onlineSuggestions=true;
+    private final Handler suggestHandler=new Handler(Looper.getMainLooper());
+    private final ExecutorService suggestIo=Executors.newFixedThreadPool(2);
+    private long suggestTicket=0;private Runnable pendingSuggestion;private Future<?> suggestFuture;
+    private SpeechRecognizer speech;private boolean listening=false;private long speechSession;
     private int sidebarWidth;
     private static final class Rail {final String key;final LinearLayout container,items;final HorizontalScrollView scrolling;Rail(String key,LinearLayout container,LinearLayout items,HorizontalScrollView scrolling){this.key=key;this.container=container;this.items=items;this.scrolling=scrolling;}}
     private static final class HomeGroup {
@@ -83,13 +97,13 @@ public class MainActivity extends Activity {
 
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
     @Override public void onCreate(Bundle state){
-        super.onCreate(state);history=new HistoryStore(this);favorites=new Favorites(this);tmdb=new TmdbClient(getPreferences(MODE_PRIVATE).getString("tmdb_token",""));getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        super.onCreate(state);history=new HistoryStore(this);favorites=new Favorites(this);tmdb=new TmdbClient(getPreferences(MODE_PRIVATE).getString("tmdb_token",""));recentSearches=SearchAssist.history(getPreferences(MODE_PRIVATE).getString("search_history","[]"));onlineSuggestions=getPreferences(MODE_PRIVATE).getBoolean("online_suggest",true);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         int widthDp=getResources().getConfiguration().screenWidthDp;sidebarWidth=widthDp>=850?148:120;
         columns=widthDp>=1050?6:widthDp>=800?5:4;
         LinearLayout root=horizontal();root.setGravity(Gravity.TOP);root.setBackgroundColor(BG);root.setPadding(dp(12),dp(12),dp(12),dp(8));
         ScrollView navScroll=new ScrollView(this);navScroll.setVerticalScrollBarEnabled(false);sidebar=vertical();sidebar.setPadding(dp(6),dp(8),dp(6),dp(8));sidebar.setBackgroundColor(0xff15151b);
         TextView brand=text("小迪影视",21);brand.setTextColor(ACCENT);brand.setTypeface(null,Typeface.BOLD);brand.setPadding(dp(8),dp(6),0,dp(18));sidebar.addView(brand);
-        searchNav=nav("搜索",()->{searchingUi=true;searchPane.setVisibility(View.VISIBLE);selectSection("搜索");query.requestFocus();});
+        searchNav=nav("搜索",()->showSearchAssist());
         homeButton=nav("首页",()->loadHome(false));
         nav("电影",()->loadHome(false,"电影"));nav("剧集",()->loadHome(false,"剧集"));nav("综艺",()->loadHome(false,"综艺"));
         trendingButton=nav("热榜",()->loadHome(true));
@@ -101,11 +115,17 @@ public class MainActivity extends Activity {
         browseBar=horizontal();sourceButton=button("选择片源",this::chooseSource);categoryButton=button("全部",this::chooseCategory);refreshButton=button("刷新",v->loadSaved());
         browseBar.addView(sourceButton);browseBar.addView(categoryButton);browseBar.addView(refreshButton);healthButton=button("片源状态",v->showHealth());browseBar.addView(healthButton);body.addView(browseBar);
         searchPane=horizontal();query=new EditText(this);query.setSingleLine(true);query.setTextColor(FG);query.setHintTextColor(0xffa8a8b4);query.setTextSize(17);
-        query.setHint("片名、演员");query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        query.setHint("片名、拼音");query.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(120)});query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         query.setOnEditorActionListener((t,action,event)->{if(action==EditorInfo.IME_ACTION_SEARCH){searchAll();return true;}return false;});
         searchPane.addView(query,new LinearLayout.LayoutParams(0,dp(48),1));
         voiceButton=button("语音",v->voiceSearch());phoneSearchButton=button("手机",v->pairSearch());searchPane.addView(voiceButton);searchPane.addView(phoneSearchButton);
         scopeButton=button("全部源",v->chooseSearchScope());searchPane.addView(scopeButton);searchPane.addView(button("筛选",v->filterDialog()));searchButton=button("搜索",v->searchAll());searchPane.addView(searchButton);body.addView(searchPane);
+        searchAssistPane=buildSearchAssist();body.addView(searchAssistPane,new LinearLayout.LayoutParams(-1,-2));
+        query.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence q,int start,int count,int after){}
+            public void onTextChanged(CharSequence q,int start,int before,int count){if(composingSearch)requestSuggestions(q.toString());}
+            public void afterTextChanged(android.text.Editable ignored){}
+        });
         status=text("正在加载影视首页",12);status.setTextColor(0xff9e9ea7);status.setSingleLine(true);status.setEllipsize(android.text.TextUtils.TruncateAt.END);status.setPadding(dp(5),0,dp(2),dp(3));body.addView(status);
         scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);
         content=vertical();content.setClipChildren(false);content.setClipToPadding(false);scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
@@ -118,6 +138,47 @@ public class MainActivity extends Activity {
         loadStartupSources(false);
     }
 
+    private LinearLayout buildSearchAssist(){
+        LinearLayout root=horizontal();root.setGravity(Gravity.TOP);root.setPadding(dp(4),dp(7),dp(4),dp(8));
+        LinearLayout keys=vertical();keys.setPadding(0,0,dp(12),0);TextView kTitle=text("遥控器键盘 · 拼音 / 英文",16);kTitle.setTypeface(null,Typeface.BOLD);keys.addView(kTitle);
+        GridLayout keyboard=new GridLayout(this);keyboard.setColumnCount(7);
+        int keyWidth=dp(getResources().getConfiguration().screenWidthDp>=850?48:39);
+        String[] letters="A B C D E F G H I J K L M N O P Q R S T U V W X Y Z 0 1 2 3 4 5 6 7 8 9".split(" ");
+        for(String letter:letters){Button key=button(letter,v->{int cursor=Math.max(0,query.getSelectionStart());query.getText().insert(cursor,letter.toLowerCase(java.util.Locale.ROOT));query.setSelection(Math.min(query.length(),cursor+1));});key.setTextSize(16);key.setPadding(0,0,0,0);GridLayout.LayoutParams lp=new GridLayout.LayoutParams();lp.width=keyWidth;lp.height=dp(40);lp.setMargins(dp(2),dp(2),dp(2),dp(2));key.setLayoutParams(lp);keyboard.addView(key);if(firstKey==null)firstKey=key;}
+        keys.addView(keyboard);
+        LinearLayout edit=horizontal();edit.addView(button("删除",v->{int c=query.getSelectionStart();if(c>0)query.getText().delete(c-1,c);}));edit.addView(button("清空",v->query.setText("")));edit.addView(button("搜索",v->searchAll()));keys.addView(edit);root.addView(keys,new LinearLayout.LayoutParams(-2,-2));
+        LinearLayout suggest=vertical();suggestStatus=text("搜索历史 / 热门",16);suggestStatus.setTypeface(null,Typeface.BOLD);suggest.addView(suggestStatus);
+        onlineSuggestButton=button(onlineSuggestions?"联网联想：开":"联网联想：关",v->{onlineSuggestions=!onlineSuggestions;getPreferences(MODE_PRIVATE).edit().putBoolean("online_suggest",onlineSuggestions).apply();onlineSuggestButton.setText(onlineSuggestions?"联网联想：开":"联网联想：关");requestSuggestions(query.getText().toString());});
+        suggest.addView(onlineSuggestButton);suggestionGrid=new GridLayout(this);suggestionGrid.setColumnCount(2);suggest.addView(suggestionGrid);root.addView(suggest,new LinearLayout.LayoutParams(0,-2,1));return root;
+    }
+    private void showSearchAssist(){
+        if(sites.isEmpty()){configure();return;}
+        ++generation;homeMode=false;searchMode=true;composingSearch=true;searchingUi=true;selectSection("搜索");clearGrid();controls();
+        status.setText("选择字母或使用语音、手机搜索；联想可关闭。");requestSuggestions(query.getText().toString());if(firstKey!=null)firstKey.requestFocus();
+    }
+    private void renderSuggestions(List<String> suggestions,String label){
+        if(!composingSearch||dead)return;View focused=getCurrentFocus();String previous=focused instanceof Button&&focused.getParent()==suggestionGrid?String.valueOf(((Button)focused).getText()):"";
+        suggestStatus.setText(label);suggestionGrid.removeAllViews();
+        int width=dp(Math.max(96,(getResources().getConfiguration().screenWidthDp-sidebarWidth-(getResources().getConfiguration().screenWidthDp>=850?385:320)-64)/2));
+        Button focus=null;for(String word:suggestions){Button b=button(word,v->submitSearch(word));b.setSingleLine(true);b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);b.setTextSize(14);
+            GridLayout.LayoutParams lp=new GridLayout.LayoutParams();lp.width=width;lp.height=dp(40);lp.setMargins(dp(3),dp(2),dp(3),dp(2));b.setLayoutParams(lp);suggestionGrid.addView(b);if(word.equals(previous))focus=b;}
+        if(focus!=null)focus.requestFocus();else if(!previous.isEmpty()&&firstKey!=null)firstKey.requestFocus();
+    }
+    private void stopSuggestions(){++suggestTicket;if(pendingSuggestion!=null)suggestHandler.removeCallbacks(pendingSuggestion);if(suggestFuture!=null)suggestFuture.cancel(true);}
+    private void requestSuggestions(String raw){
+        stopSuggestions();final long ticket=suggestTicket;final String keyword=raw.trim();lastLocalSuggestions=SearchAssist.local(keyword,recentSearches,knownTitles,12);
+        renderSuggestions(lastLocalSuggestions,keyword.isEmpty()?"搜索历史 / 本地推荐":"本地联想");
+        if(!onlineSuggestions||!composingSearch)return;
+        pendingSuggestion=()->{if(ticket!=suggestTicket||!composingSearch)return;suggestFuture=suggestIo.submit(()->{
+            try{
+                JSONObject data=keyword.isEmpty()?CatalogClient.get("https://api.web.360kan.com/v1/rank",Collections.singletonMap("cat","1"),Collections.singletonMap("Referer","https://www.360kan.com/rank/general")):CatalogClient.get("https://suggest.video.iqiyi.com/",suggestParams(keyword));
+                List<String> remote=SearchAssist.parse(data,12);runOnUiThread(()->{if(ticket==suggestTicket&&composingSearch&&!dead){renderSuggestions(SearchAssist.merge(lastLocalSuggestions,remote,12),keyword.isEmpty()?"搜索历史 / 热门词":"搜索联想");}});
+            }catch(Exception ignored){/* local suggestions still work */}
+        });};
+        suggestHandler.postDelayed(pendingSuggestion,300);
+    }
+    private static Map<String,String> suggestParams(String keyword){Map<String,String> params=new java.util.LinkedHashMap<>();params.put("if","mobile");params.put("key",keyword);return params;}
+    private void rememberSearch(String value){recentSearches=SearchAssist.remember(recentSearches,value);getPreferences(MODE_PRIVATE).edit().putString("search_history",new JSONArray(recentSearches).toString()).apply();}
     private Button nav(String label,Runnable action){
         Button b=button(label,v->action.run());b.setId(View.generateViewId());b.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);b.setTextSize(16);
         b.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(43)));sidebar.addView(b);navigation.put(label,b);return b;
@@ -179,7 +240,7 @@ public class MainActivity extends Activity {
     }
     private void controls(){
         sourceButton.setEnabled(!sites.isEmpty());categoryButton.setEnabled(!homeMode&&!searchMode&&!categories.isEmpty());
-        hero.setVisibility(homeMode?View.VISIBLE:View.GONE);shelves.setVisibility(homeMode?View.VISIBLE:View.GONE);grid.setVisibility(homeMode?View.GONE:View.VISIBLE);
+        hero.setVisibility(homeMode?View.VISIBLE:View.GONE);shelves.setVisibility(homeMode?View.VISIBLE:View.GONE);grid.setVisibility(homeMode||composingSearch?View.GONE:View.VISIBLE);searchAssistPane.setVisibility(composingSearch?View.VISIBLE:View.GONE);
         searchPane.setVisibility(searchingUi?View.VISIBLE:View.GONE);browseBar.setVisibility(!homeMode&&!searchMode?View.VISIBLE:View.GONE);footer.setVisibility(!homeMode&&!searchMode?View.VISIBLE:View.GONE);
         homeButton.setEnabled(!sites.isEmpty());healthButton.setEnabled(!sites.isEmpty());trendingButton.setEnabled(!sites.isEmpty()||tmdb.enabled());trendingButton.setVisibility(View.VISIBLE);
         searchButton.setEnabled(!sites.isEmpty());voiceButton.setEnabled(!sites.isEmpty());phoneSearchButton.setEnabled(!sites.isEmpty());scopeButton.setEnabled(!sites.isEmpty());prev.setEnabled(!homeMode&&!searchMode&&page>1);next.setEnabled(!homeMode&&!searchMode&&page<pageCount);
@@ -200,19 +261,39 @@ public class MainActivity extends Activity {
                 if(!token.isEmpty())loadHome(true);else if(!sites.isEmpty())loadHome(false);
             }).setNegativeButton("取消",null).show();
     }
+    private Intent speechIntent(){
+        Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"zh-CN");
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3);i.putExtra(RecognizerIntent.EXTRA_PROMPT,"请说要搜索的影视名称");return i;
+    }
     private void voiceSearch(){
-        try{
-            Intent i=new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE,"zh-CN");
-            i.putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS,3);
-            i.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT,"请说要搜索的影视名称");
-            startActivityForResult(i,VOICE_SEARCH);
-        }catch(Exception e){
-            new AlertDialog.Builder(this).setTitle("电视未提供应用语音识别")
-                .setMessage("遥控器小T按键由电视系统处理，无法保证返回本应用。可用手机键盘的语音输入，将片名直接发送给电视。")
-                .setPositiveButton("手机扫码搜索",(d,n)->pairSearch()).setNegativeButton("取消",null).show();
-        }
+        if(listening){stopSpeech();return;}
+        try{if(SpeechRecognizer.isRecognitionAvailable(this)){
+            if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},VOICE_PERMISSION);return;}
+            startSpeech();return;
+        }}catch(Exception ignored){}
+        systemVoice();
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(request,permissions,results);
+        if(request==VOICE_PERMISSION){if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)startSpeech();else systemVoice();}
+    }
+    private void startSpeech(){
+        stopSpeech();try{
+            speech=SpeechRecognizer.createSpeechRecognizer(this);final long session=++speechSession;listening=true;voiceButton.setText("停止");status.setText("正在等待麦克风…");
+            speech.setRecognitionListener(new RecognitionListener(){
+                public void onReadyForSpeech(Bundle b){if(listening&&session==speechSession)status.setText("请说片名…");}
+                public void onBeginningOfSpeech(){} public void onRmsChanged(float v){}public void onBufferReceived(byte[] b){}public void onEndOfSpeech(){if(listening&&session==speechSession)status.setText("正在识别…");}
+                public void onError(int error){if(!listening||session!=speechSession)return;stopSpeech();new AlertDialog.Builder(MainActivity.this).setTitle("电视语音暂不可用").setMessage("可尝试系统语音界面，或用手机输入法语音发送片名。").setPositiveButton("系统语音",(d,n)->systemVoice()).setNeutralButton("手机搜索",(d,n)->pairSearch()).setNegativeButton("取消",null).show();}
+                public void onResults(Bundle b){if(!listening||session!=speechSession)return;ArrayList<String> words=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);stopSpeech();if(words!=null&&!words.isEmpty())submitSearch(words.get(0));else status.setText("没有识别到片名");}
+                public void onPartialResults(Bundle b){} public void onEvent(int type,Bundle b){}
+            });speech.startListening(speechIntent());
+        }catch(Exception e){stopSpeech();systemVoice();}
+    }
+    private void stopSpeech(){++speechSession;listening=false;if(speech!=null){try{speech.cancel();speech.destroy();}catch(Exception ignored){}speech=null;}if(voiceButton!=null)voiceButton.setText("语音");}
+    private void systemVoice(){
+        try{startActivityForResult(speechIntent(),VOICE_SEARCH);}
+        catch(Exception e){new AlertDialog.Builder(this).setTitle("电视未提供应用语音识别").setMessage("遥控器小T按键由电视系统处理。可用手机键盘的语音输入，将片名直接发送给电视。").setPositiveButton("手机扫码搜索",(d,n)->pairSearch()).setNegativeButton("取消",null).show();}
     }
     private void submitSearch(String text){
         if(text==null||text.trim().isEmpty()||sites.isEmpty()||dead)return;
@@ -432,7 +513,7 @@ public class MainActivity extends Activity {
     }
     private void loadPage(String cat,int number){
         if(sites.isEmpty())return;
-        CatalogClient.Site site=sites.get(selected);int token=++generation;searchMode=false;homeMode=false;searchingUi=false;selectSection("片源浏览");controls();status.setText("正在加载 "+site.name+" …");
+        CatalogClient.Site site=sites.get(selected);int token=++generation;searchMode=false;homeMode=false;composingSearch=false;stopSuggestions();searchingUi=false;selectSection("片源浏览");controls();status.setText("正在加载 "+site.name+" …");
         prev.setEnabled(false);next.setEnabled(false);
         io.execute(()->{
             try{
@@ -464,10 +545,10 @@ public class MainActivity extends Activity {
         }).setNegativeButton("取消",null).show();
     }
     private void searchAll(){
-        String keyword=query.getText().toString().trim();if(keyword.isEmpty()){loadHome(false);return;}
+        String keyword=query.getText().toString().trim();if(keyword.isEmpty()){showSearchAssist();return;}
         List<CatalogClient.Site> snapshot=new ArrayList<>();for(CatalogClient.Site site:sites)if(site.searchable&&(searchScope.isEmpty()||searchScope.equals(site.key)))snapshot.add(site);
         if(snapshot.isEmpty()){status.setText("没有启用搜索的片源");return;}
-        searchMode=true;homeMode=false;searchingUi=true;selectSection("搜索");int token=++generation;clearGrid();scroll.scrollTo(0,0);
+        searchMode=true;homeMode=false;composingSearch=false;stopSuggestions();searchingUi=true;rememberSearch(keyword);selectSection("搜索");int token=++generation;clearGrid();scroll.scrollTo(0,0);
         status.setText("跨 "+snapshot.size()+" 个片源搜索…");controls();
         io.execute(()->{
             CompletionService<List<CatalogClient.Film>> cs=new ExecutorCompletionService<>(searchPool);
@@ -535,7 +616,7 @@ public class MainActivity extends Activity {
     }
     private void showFavorites(boolean check){
         if(sites.isEmpty()){status.setText("请先添加片源");return;}
-        int token=++generation;homeMode=false;searchMode=true;searchingUi=false;selectSection("收藏");clearGrid();controls();scroll.scrollTo(0,0);
+        int token=++generation;homeMode=false;searchMode=true;composingSearch=false;stopSuggestions();searchingUi=false;selectSection("收藏");clearGrid();controls();scroll.scrollTo(0,0);
         List<Favorites.Entry> lookup=new ArrayList<>();
         for(Favorites.Entry e:favorites.list())try{CatalogClient.Film f=e.film(sites);if(f!=null){appendFilm(f,"favorite:");if(lookup.size()<30)lookup.add(e);}}catch(Exception ignored){}
         status.setText("收藏 · "+cards.size()+" 部"+(check?" · 检查最新集数（最多30部）":""));
@@ -557,7 +638,7 @@ public class MainActivity extends Activity {
     }
     private void showHistory(){
         if(sites.isEmpty()){status.setText("请先添加片源");return;}
-        generation++;homeMode=false;searchMode=true;searchingUi=false;selectSection("历史");clearGrid();scroll.scrollTo(0,0);controls();
+        generation++;homeMode=false;searchMode=true;composingSearch=false;stopSuggestions();searchingUi=false;selectSection("历史");clearGrid();scroll.scrollTo(0,0);controls();
         int n=addHistory(100,true);status.setText(n==0?"暂无观看记录":"观看记录 · "+n+" 部");
     }
     private void group(String label,List<CatalogClient.Film> films,int limit){
@@ -567,7 +648,7 @@ public class MainActivity extends Activity {
     private void loadHome(boolean trendingOnly,String genre){
         if(sites.isEmpty()&&!tmdb.enabled())return;
         boolean realTrending=trendingOnly&&(tmdb.enabled()||!recommendations.isEmpty());
-        int token=++generation;homeMode=true;searchMode=false;searchingUi=false;selectSection(trendingOnly?"热榜":genre.isEmpty()?"首页":genre);clearGrid();scroll.scrollTo(0,0);controls();
+        int token=++generation;homeMode=true;searchMode=false;composingSearch=false;stopSuggestions();searchingUi=false;selectSection(trendingOnly?"热榜":genre.isEmpty()?"首页":genre);clearGrid();scroll.scrollTo(0,0);controls();
         if(!trendingOnly&&genre.isEmpty())addHistory(12,false);
 
         List<CatalogClient.Site> snapshot=new ArrayList<>();
@@ -680,6 +761,7 @@ public class MainActivity extends Activity {
             box.setContentDescription(work.primary().title+"，"+work.subtitle());}
     }
     private void appendFilm(CatalogClient.Film f,String prefix){
+        if(!TvShelves.key(f,"").isEmpty()&&!f.title.isEmpty()&&f.title.length()<=120){knownTitles.add(f.title);if(knownTitles.size()>500)knownTitles.remove(knownTitles.iterator().next());}
         String key=prefix+Works.key(f);WorkCard item=cards.get(key);
         if(item!=null){if(item.work.add(f)){item.update();if(heroWork==item.work)updateHero(item.work);item.box.setVisibility(prefix.equals("history:")||prefix.equals("favorite:")||passes(item.work)?View.VISIBLE:View.GONE);}return;}
         String shelfKey=homeMode?TvShelves.key(f,prefix):"";
@@ -712,6 +794,6 @@ public class MainActivity extends Activity {
         });
     }
     @Override public void onBackPressed(){if(!homeMode&&!sites.isEmpty())loadHome(false);else super.onBackPressed();}
-    @Override protected void onStop(){closePair();if(pairDialog!=null&&pairDialog.isShowing())pairDialog.dismiss();super.onStop();}
-    @Override protected void onDestroy(){closePair();dead=true;generation++;io.shutdownNow();searchPool.shutdownNow();images.shutdownNow();super.onDestroy();}
+    @Override protected void onStop(){stopSpeech();closePair();if(pairDialog!=null&&pairDialog.isShowing())pairDialog.dismiss();super.onStop();}
+    @Override protected void onDestroy(){stopSpeech();stopSuggestions();suggestIo.shutdownNow();closePair();dead=true;generation++;io.shutdownNow();searchPool.shutdownNow();images.shutdownNow();super.onDestroy();}
 }
