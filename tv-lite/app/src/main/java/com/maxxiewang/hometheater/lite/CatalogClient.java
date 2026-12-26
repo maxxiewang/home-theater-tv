@@ -24,9 +24,12 @@ import java.util.Map;
 final class CatalogClient {
     private static final int MAX_RESPONSE=4*1024*1024;
     static final class Site {
-        final String key,name,api; final int type; final boolean searchable;
+        final String key,name,api; final int type; final boolean searchable; final Map<String,String> headers;
         Site(String key,String name,String api,int type,boolean searchable) {
-            this.key=key;this.name=name;this.api=api;this.type=type;this.searchable=searchable;
+            this(key,name,api,type,searchable,Collections.emptyMap());
+        }
+        Site(String key,String name,String api,int type,boolean searchable,Map<String,String> headers) {
+            this.key=key;this.name=name;this.api=api;this.type=type;this.searchable=searchable;this.headers=new LinkedHashMap<>(headers);
         }
     }
     static final class Category {
@@ -34,14 +37,15 @@ final class CatalogClient {
         Category(String id,String name){this.id=id;this.name=name;}
     }
     static final class Film {
-        final Site site; final String id,title,pic,remarks,description,playFrom,playUrl,originalTitle,updated,category,year;
+        final Site site; final String id,title,pic,remarks,description,playFrom,playUrl,originalTitle,updated,category,year,area; final double rating;
         Film(Site s,JSONObject o) {
             site=s;id=o.optString("vod_id");title=o.optString("vod_name","未命名");
             pic=resolve(s.api,o.optString("vod_pic"));
             remarks=o.optString("vod_remarks");description=o.optString("vod_content");
-            playFrom=o.optString("vod_play_from");playUrl=o.optString("vod_play_url");originalTitle=o.optString("original_title");updated=o.optString("vod_time");category=o.optString("type_name");year=o.optString("vod_year");
+            playFrom=o.optString("vod_play_from");playUrl=o.optString("vod_play_url");originalTitle=o.optString("original_title");updated=o.optString("vod_time");category=o.optString("type_name");year=o.optString("vod_year");area=o.optString("vod_area");rating=rating(o.optDouble("vod_score",Double.NaN));
         }
     }
+    static double rating(double v){return Double.isFinite(v)&&v>0&&v<=10?v:Double.NaN;}
     static final class Episode {
         final String name,id,flag;
         Episode(String name,String id,String flag){this.name=name;this.id=id;this.flag=flag;}
@@ -78,11 +82,13 @@ final class CatalogClient {
         }
         return b.toString();
     }
-    static byte[] bytes(String url,int limit) throws Exception {
+    static byte[] bytes(String url,int limit) throws Exception {return bytes(url,limit,Collections.emptyMap());}
+    static byte[] bytes(String url,int limit,Map<String,String> headers) throws Exception {
         if(!http(url))throw new IOException("不支持此地址");
         HttpURLConnection c=(HttpURLConnection)URI.create(url).toURL().openConnection();
         c.setConnectTimeout(5000);c.setReadTimeout(12000);c.setInstanceFollowRedirects(true);
-        c.setRequestProperty("Accept","*/*");c.setRequestProperty("User-Agent","HomeTheaterLite/0.3.0");
+        c.setRequestProperty("Accept","*/*");c.setRequestProperty("User-Agent","HomeTheaterLite/0.6.0");
+        for(Map.Entry<String,String> h:headers.entrySet())c.setRequestProperty(h.getKey(),h.getValue());
         try {
             int code=c.getResponseCode();
             if(code<200||code>=300)throw new IOException("HTTP "+code);
@@ -99,8 +105,9 @@ final class CatalogClient {
             }
         }finally{c.disconnect();}
     }
-    static JSONObject get(String url,Map<String,String> params) throws Exception {
-        String data=new String(bytes(makeUrl(url,params),MAX_RESPONSE),StandardCharsets.UTF_8);
+    static JSONObject get(String url,Map<String,String> params) throws Exception {return get(url,params,Collections.emptyMap());}
+    static JSONObject get(String url,Map<String,String> params,Map<String,String> headers) throws Exception {
+        String data=new String(bytes(makeUrl(url,params),MAX_RESPONSE,headers),StandardCharsets.UTF_8);
         return parseResponse(data);
     }
     // MacCMS XML: convert catalog and episode fields to the same internal JSON contract.
@@ -160,7 +167,13 @@ final class CatalogClient {
     static Config parseConfig(JSONObject o) throws Exception {return parseConfig(o,"");}
     static Config parseConfig(JSONObject o,String base) throws Exception {
         JSONArray list=o.optJSONArray("sites");
-        if(list==null)throw new IOException("配置没有 sites 数组");
+        if(list==null&&o.optJSONObject("api_site")!=null){
+            list=new JSONArray();JSONObject map=o.optJSONObject("api_site");java.util.Iterator<String> it=map.keys();
+            while(it.hasNext()&&list.length()<500){String k=it.next();JSONObject site=map.optJSONObject(k);if(site==null)continue;
+                list.put(new JSONObject().put("key",k).put("name",site.optString("name",k)).put("api",site.optString("api")).put("type",1).put("searchable",1).put("header",site.opt("header")));
+            }
+        }
+        if(list==null)throw new IOException("配置没有 sites 或 api_site");
         List<Site> sites=new ArrayList<>(); java.util.HashSet<String> keys=new java.util.HashSet<>();
         int skipped=0;
         for(int i=0;i<list.length() && i<500;i++){
@@ -169,7 +182,7 @@ final class CatalogClient {
             int type=s.optInt("type",-1);String api=s.optString("api"),key=s.optString("key");
             if(!http(api)&&http(base))api=resolve(base,api);
             if((type!=0&&type!=1&&type!=4)||!http(api)||key.isEmpty()||!keys.add(key)){skipped++;continue;}
-            sites.add(new Site(key,s.optString("name",key),api,type,s.optInt("searchable",1)==1));
+            sites.add(new Site(key,s.optString("name",key),api,type,s.optInt("searchable",1)==1,safeHeaders(s.has("header")?s.opt("header"):s.opt("headers"))));
         }
         if(sites.isEmpty())throw new IOException("没有兼容的点播源（type 0/1/4）");
         String rec=o.optString("recommendations_url");return new Config(sites,skipped,http(rec)?rec:"");
@@ -180,7 +193,7 @@ final class CatalogClient {
         if(!keyword.isEmpty()){params.put("wd",keyword);params.put("quick","false");params.put("pg",Integer.toString(page));}
         else if(!category.isEmpty()){params.put("ac",s.type==0?"videolist":"detail");params.put("t",category);params.put("pg",Integer.toString(page));}
         else if(s.type==4){params.put("filter","true");}else{params.put("ac","list");params.put("pg",Integer.toString(page));}
-        JSONObject data=get(s.api,params);
+        JSONObject data=get(s.api,params,s.headers);
         if(data.optJSONArray("list")==null && data.optJSONArray("class")==null)
             throw new IOException("接口没有有效影视目录");
         Page result=parsePage(s,data,page);
@@ -189,7 +202,7 @@ final class CatalogClient {
             List<String> ids=new ArrayList<>();for(Film film:result.films){if(ids.size()>=40)break;ids.add(film.id);}
             try{
                 details.put("ids",joinWith(",",ids));
-                Page expanded=parsePage(s,get(s.api,details),page);
+                Page expanded=parsePage(s,get(s.api,details,s.headers),page);
                 Map<String,Film> byId=new LinkedHashMap<>();for(Film f:expanded.films)byId.put(f.id,f);
                 List<Film> merged=new ArrayList<>();for(Film f:result.films)merged.add(byId.containsKey(f.id)?byId.get(f.id):f);
                 result=new Page(result.categories,merged,result.page,result.pageCount);
@@ -282,7 +295,7 @@ final class CatalogClient {
     static Film detail(Film summary) throws Exception {
         if(summary.site.type==9)throw new IOException("热榜仅用于查找已授权片源");
         Map<String,String> params=new LinkedHashMap<>();params.put("ac",summary.site.type==0?"videolist":"detail");params.put("ids",summary.id);
-        Page p=parsePage(summary.site,get(summary.site.api,params),1);
+        Page p=parsePage(summary.site,get(summary.site.api,params,summary.site.headers),1);
         for(Film film:p.films)if(summary.id.equals(film.id))return film;
         throw new IOException("该影片无匹配详情");
     }
@@ -302,16 +315,43 @@ final class CatalogClient {
         }
         return result;
     }
-    static String playable(Site s,Episode episode) throws Exception {
-        if(s.type==9)throw new IOException("热榜仅提供影片信息");
-        if(s.type==0||s.type==1){
-            if(!http(episode.id))throw new IOException("当前线路不是直接 HTTP(S) 媒体地址");
-            return episode.id;
-        }
-        Map<String,String> params=new LinkedHashMap<>();params.put("play",episode.id);params.put("flag",episode.flag);JSONObject result=get(s.api,params);
-        if(result.optInt("parse",0)!=0||result.optInt("jx",0)!=0)throw new IOException("该线路要求网页解析；Lite 仅支持授权直连播放");
-        String url=result.optString("url");
-        if(!http(url))throw new IOException("没有可直接播放的地址");
-        return url;
+    // Accept non-secret media request hints only. Never forward Cookie/Authorization or arbitrary headers.
+    static Map<String,String> safeHeaders(Object raw){
+        JSONObject o=null;try{if(raw instanceof JSONObject)o=(JSONObject)raw;else if(raw instanceof String)o=new JSONObject((String)raw);}catch(Exception ignored){}
+        Map<String,String> result=new LinkedHashMap<>();if(o==null)return result;
+        java.util.Iterator<String> keys=o.keys();while(keys.hasNext()){
+            String key=keys.next();String lower=key.toLowerCase(java.util.Locale.ROOT);
+            String name=lower.equals("user-agent")?"User-Agent":lower.equals("referer")?"Referer":lower.equals("origin")?"Origin":"";
+            String value=o.optString(key,"");
+            if(!name.isEmpty()&&!value.isEmpty()&&value.length()<=1024&&value.indexOf('\r')<0&&value.indexOf('\n')<0)result.put(name,value);
+        }return result;
     }
+    static String directUrl(Object v){
+        if(v instanceof String)return http((String)v)?(String)v:"";
+        if(v instanceof JSONArray){JSONArray a=(JSONArray)v;for(int i=0;i<a.length();i++){
+            Object value=a.opt(i);if(value instanceof JSONObject)value=((JSONObject)value).opt("v");
+            String url=directUrl(value);if(!url.isEmpty())return url;
+        }}return "";
+    }
+    static final class Playback {
+        final String url,mime;final Map<String,String> headers;
+        Playback(String url,Map<String,String> headers){this(url,headers,"");}
+        Playback(String url,Map<String,String> headers,String mime){this.url=url;this.headers=headers;this.mime=mime;}
+    }
+    static Playback resolvePlayback(Site s,Episode episode)throws Exception{
+        if(s.type==9)throw new IOException("热榜仅提供影片信息");
+        if(s.type==0||s.type==1){if(!http(episode.id))throw new IOException("当前线路不是直接 HTTP(S) 媒体地址");return new Playback(episode.id,s.headers);}
+        Map<String,String> params=new LinkedHashMap<>();params.put("play",episode.id);params.put("flag",episode.flag);
+        JSONObject result=get(s.api,params,s.headers);
+        if(result.optInt("parse",0)!=0||result.optInt("jx",0)!=0)throw new IOException("该线路要求网页解析；仅支持授权直连");
+        String url=directUrl(result.opt("url"));if(url.isEmpty())throw new IOException("没有可直接播放的地址");
+        Map<String,String> headers=new LinkedHashMap<>(s.headers);headers.putAll(safeHeaders(result.opt("header")));
+        String mime=mediaMime(result.optString("mimeType",result.optString("format","")));return new Playback(url,headers,mime);
+    }
+    static String mediaMime(String hint){
+        String v=hint.toLowerCase(java.util.Locale.ROOT);if(v.contains("mpegurl")||v.equals("hls")||v.equals("m3u8"))return "application/x-mpegURL";
+        if(v.contains("dash+xml")||v.equals("dash")||v.equals("mpd"))return "application/dash+xml";
+        if(v.equals("video/mp4")||v.equals("mp4"))return "video/mp4";return "";
+    }
+    static String playable(Site s,Episode e)throws Exception{return resolvePlayback(s,e).url;}
 }

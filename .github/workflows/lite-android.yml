@@ -39,8 +39,8 @@ jobs:
       - name: Stage installable APK
         run: |
           mkdir -p dist
-          cp tv-lite/app/build/outputs/apk/debug/app-debug.apk dist/home-theater-lite-0.5.0-debug.apk
-          (cd dist && sha256sum home-theater-lite-0.5.0-debug.apk > SHA256SUMS)
+          cp tv-lite/app/build/outputs/apk/debug/app-debug.apk dist/home-theater-lite-0.6.0-debug.apk
+          (cd dist && sha256sum home-theater-lite-0.6.0-debug.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: home-theater-lite-preview
@@ -63,5 +63,5 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="lite-v0.5.0-preview-${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "家庭影视 Lite 0.5.0 preview ${GITHUB_RUN_NUMBER}" --notes "Test APK; uses standard Media3. Standalone source configuration, deduplicated films, multi-source episode details, local resume, bounded failover, type 0 XML and type 1/4 JSON direct sources. Debug signature may differ on subsequent runs."
+          TAG="lite-v0.6.0-preview-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "家庭影视 Lite 0.6.0 preview ${GITHUB_RUN_NUMBER}" --notes "Test APK; uses standard Media3. QR pairing, favorites and update checks, auto-next and per-show skip controls, local TMDB trends, source filtering and safe playback headers, type 0 XML and type 1/4 JSON direct sources. Debug signature may differ on subsequent runs."

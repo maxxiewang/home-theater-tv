@@ -61,7 +61,7 @@ final class Works {
         String subtitle(){
             CatalogClient.Film f=primary();String y=year(f.year);
             return (y.isEmpty()?"":y+" · ")+(f.site.type==9?"TMDB · 查找片源":sources()+" 个来源")+
-              (f.remarks.isEmpty()?"":" · "+f.remarks);
+              (Double.isFinite(f.rating)?" · "+(f.site.type==9?"TMDB":"源评分")+" "+String.format(Locale.ROOT,"%.1f",f.rating):"")+(f.remarks.isEmpty()?"":" · "+f.remarks);
         }
     }
     static List<Work> merge(List<CatalogClient.Film> films){
@@ -70,19 +70,19 @@ final class Works {
         return new ArrayList<>(grouped.values());
     }
     static JSONObject siteJson(CatalogClient.Site s) throws Exception{
-        return new JSONObject().put("key",s.key).put("name",s.name).put("api",s.api).put("type",s.type).put("searchable",s.searchable?1:0);
+        return new JSONObject().put("key",s.key).put("name",s.name).put("api",s.api).put("type",s.type).put("searchable",s.searchable?1:0).put("header",new JSONObject(s.headers));
     }
     static CatalogClient.Site site(JSONObject o)throws Exception{
         int type=o.getInt("type");String api=o.getString("api");
         if((type!=0&&type!=1&&type!=4)||!CatalogClient.http(api))throw new IllegalArgumentException("不支持此来源");
-        return new CatalogClient.Site(o.getString("key"),o.optString("name",o.getString("key")),api,type,o.optInt("searchable",1)==1);
+        return new CatalogClient.Site(o.getString("key"),o.optString("name",o.getString("key")),api,type,o.optInt("searchable",1)==1,CatalogClient.safeHeaders(o.opt("header")));
     }
     static String bounded(String s,int max){return s.length()>max?s.substring(0,max):s;}
     static JSONObject summary(CatalogClient.Film f)throws Exception{
         if(f.id.length()>4096)throw new IllegalArgumentException("作品标识过长");
         return new JSONObject().put("vod_id",f.id).put("vod_name",bounded(f.title,240)).put("vod_pic",bounded(f.pic,4096))
             .put("vod_remarks",bounded(f.remarks,200)).put("vod_year",bounded(f.year,40)).put("type_name",bounded(f.category,100))
-            .put("vod_time",bounded(f.updated,40)).put("original_title",bounded(f.originalTitle,240));
+            .put("vod_time",bounded(f.updated,40)).put("original_title",bounded(f.originalTitle,240)).put("vod_area",bounded(f.area,100)).put("vod_score",Double.isFinite(f.rating)?f.rating:JSONObject.NULL);
     }
     static JSONObject packageWork(Work w)throws Exception{
         JSONArray a=new JSONArray();for(CatalogClient.Film f:w.films){
@@ -124,6 +124,27 @@ final class Works {
             if(!duplicate)out.add(c);
         }
         return out;
+    }
+    // Common episode numbers and YYYYMMDD labels can be ordered safely; otherwise
+    // preserve the provider's list order (special preview/part labels stay distinct).
+    static long episodeOrder(CatalogClient.Episode episode){
+        String n=normal(episode.name);
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("^(?:第)?([0-9]{1,4}|[0-9]{8})(?:集|期|话|episode|ep)?$").matcher(n);
+        if(!m.matches())return -1;
+        try{return Long.parseLong(m.group(1));}catch(Exception e){return -1;}
+    }
+    static JSONArray episodeQueue(Choice primary,List<Choice> all,List<Choice> selectedLine)throws Exception{
+        JSONArray queue=new JSONArray().put(new JSONArray(serializePlan(fallback(primary,all))));
+        List<Choice> ordered=new ArrayList<>(selectedLine);
+        boolean numeric=true;java.util.Set<Long> seen=new java.util.HashSet<>();
+        for(Choice c:ordered){long n=episodeOrder(c.ep);if(n<0||!seen.add(n)){numeric=false;break;}}
+        if(numeric)ordered.sort((a,b)->Long.compare(episodeOrder(a.ep),episodeOrder(b.ep)));
+        int current=-1;for(int i=0;i<ordered.size();i++)if(ordered.get(i).ep.id.equals(primary.ep.id)&&ordered.get(i).ep.flag.equals(primary.ep.flag)){current=i;break;}
+        if(current<0)return queue;
+        for(int i=current+1;i<ordered.size()&&queue.length()<60;i++){
+            String next=serializePlan(fallback(ordered.get(i),all));if(queue.toString().length()+next.length()>350000)break;
+            queue.put(new JSONArray(next));
+        }return queue;
     }
     static String serializePlan(List<Choice> choices)throws Exception{
         JSONArray a=new JSONArray();

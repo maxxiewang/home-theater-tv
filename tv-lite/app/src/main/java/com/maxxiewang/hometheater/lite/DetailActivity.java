@@ -38,7 +38,7 @@ public class DetailActivity extends Activity {
     private final List<Line> lines=new ArrayList<>();
     private final Set<String> requested=new HashSet<>();
     private final List<CatalogClient.Site> configured=new ArrayList<>();
-    private Works.Work work;private HistoryStore history;private HistoryStore.Entry resume;
+    private Works.Work work;private HistoryStore history;private HistoryStore.Entry resume;private Favorites favorites;private PlaybackPrefs prefs;private Button favoriteButton;
     private TextView title,info,status,lineLabel;private ImageView poster;
     private LinearLayout lineButtons;private GridLayout episodeGrid;private Button resumeButton,moreButton;
     private Line selected;private int pending=0,checked=0,failed=0,discovering=0;
@@ -49,7 +49,7 @@ public class DetailActivity extends Activity {
     }
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
     @Override protected void onCreate(Bundle b){
-        super.onCreate(b);history=new HistoryStore(this);
+        super.onCreate(b);history=new HistoryStore(this);favorites=new Favorites(this);prefs=new PlaybackPrefs(this);
         try{
             work=Works.readWork(getIntent().getStringExtra("work"));
             String raw=getIntent().getStringExtra("sites");if(raw!=null){JSONArray a=new JSONArray(raw);for(int i=0;i<Math.min(a.length(),40);i++)configured.add(Works.site(a.getJSONObject(i)));}
@@ -60,12 +60,14 @@ public class DetailActivity extends Activity {
         title=text(work.primary().title,24);title.setTypeface(null,Typeface.BOLD);title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         nav.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         resumeButton=button("继续观看",v->resume());resumeButton.setEnabled(resume!=null&&!resume.finished());nav.addView(resumeButton);
-        moreButton=button("找更多片源",v->discover());moreButton.setEnabled(!configured.isEmpty());nav.addView(moreButton);root.addView(nav);
+        moreButton=button("找更多片源",v->discover());moreButton.setEnabled(!configured.isEmpty());root.addView(nav);
         LinearLayout summary=horizontal();summary.setGravity(Gravity.TOP);
         poster=new ImageView(this);poster.setImageResource(R.drawable.logo);poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
         LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(dp(98),dp(132));pp.setMargins(0,0,dp(14),0);summary.addView(poster,pp);
         ScrollView descScroll=new ScrollView(this);info=text(work.subtitle()+"\n正在获取简介和线路…",15);info.setPadding(0,0,dp(8),0);descScroll.addView(info);
         summary.addView(descScroll,new LinearLayout.LayoutParams(0,dp(132),1));root.addView(summary);
+        LinearLayout actions=horizontal();favoriteButton=button(favorites.get(work.key)==null?"收藏":"已收藏",v->toggleFavorite());
+        actions.addView(favoriteButton);actions.addView(button("播放设置",v->playbackSettings()));actions.addView(moreButton);root.addView(actions);
         status=text("正在获取各来源的详情…",14);status.setTextColor(0xffa9c6cf);root.addView(status);
         HorizontalScrollView lineScroll=new HorizontalScrollView(this);lineButtons=horizontal();lineScroll.addView(lineButtons);root.addView(lineScroll,new LinearLayout.LayoutParams(-1,dp(48)));
         lineLabel=text("选择一条线路",15);lineLabel.setTextColor(ACCENT);root.addView(lineLabel);
@@ -118,6 +120,8 @@ public class DetailActivity extends Activity {
             if(selected==null)select(line);
             else if(!userSelected&&resume!=null&&summary.site.key.equals(resume.siteKey)&&summary.id.equals(resume.id)&&contains(line,resume.episode))select(line);
         }
+        Favorites.Entry tracked=favorites.get(work.key);
+        if(tracked!=null&&tracked.siteKey.equals(summary.site.key)&&tracked.id.equals(summary.id)&&episodeCount(summary)>tracked.count)favorites.put(summary,episodeCount(summary));
     }
     private boolean contains(Line l,String ep){for(CatalogClient.Episode e:l.episodes)if(Works.episodeKey(e.name).equals(Works.episodeKey(ep)))return true;return false;}
     private void refreshStatus(){
@@ -143,13 +147,35 @@ public class DetailActivity extends Activity {
         }
         if(fallback!=null){play(fallback,chosen);return;}Toast.makeText(this,"上次观看的集数尚未找到",Toast.LENGTH_SHORT).show();
     }
+    private int episodeCount(CatalogClient.Film f){int n=0;for(Line l:lines)if(l.source.site.key.equals(f.site.key)&&l.source.id.equals(f.id))n=Math.max(n,l.episodes.size());return n;}
+    private void toggleFavorite(){
+        if(favorites.get(work.key)!=null){favorites.remove(work.key);favoriteButton.setText("收藏");Toast.makeText(this,"已取消收藏",Toast.LENGTH_SHORT).show();}
+        else {CatalogClient.Film f=selected==null?work.primary():selected.source;favorites.put(f,episodeCount(f));favoriteButton.setText("已收藏");Toast.makeText(this,"已收藏，可在首页查看更新",Toast.LENGTH_SHORT).show();}
+    }
+    private void playbackSettings(){
+        LinearLayout body=vertical();body.setPadding(dp(20),0,dp(20),0);
+        android.widget.CheckBox next=new android.widget.CheckBox(this);next.setText("自动连播下一集");next.setChecked(prefs.autoNext());
+        android.widget.EditText intro=new android.widget.EditText(this);intro.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);intro.setHint("片头跳过秒数（本剧）");intro.setText(String.valueOf(prefs.intro(work.key)));
+        android.widget.EditText outro=new android.widget.EditText(this);outro.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);outro.setHint("片尾跳过秒数（本剧）");outro.setText(String.valueOf(prefs.outro(work.key)));
+        android.widget.Spinner speed=new android.widget.Spinner(this);String[] labels={"0.75×","1×","1.25×","1.5×","2×"};float[] values={.75f,1f,1.25f,1.5f,2f};
+        speed.setAdapter(new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,labels));int current=1;for(int i=0;i<values.length;i++)if(values[i]==prefs.speed())current=i;speed.setSelection(current);
+        body.addView(next);body.addView(text("片头秒数（0表示不跳过）",14));body.addView(intro);body.addView(text("片尾秒数（0表示不跳过）",14));body.addView(outro);body.addView(text("播放速度",14));body.addView(speed);
+        AlertDialog dlg=new AlertDialog.Builder(this).setTitle("播放设置 · "+work.primary().title).setView(body).setPositiveButton("保存",null).setNegativeButton("取消",null).create();
+        dlg.setOnShowListener(d->dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{try{
+            int a=Integer.parseInt(intro.getText().toString().trim()),b=Integer.parseInt(outro.getText().toString().trim());if(a<0||a>300||b<0||b>300)throw new IllegalArgumentException();
+            prefs.save(work.key,next.isChecked(),a,b,values[speed.getSelectedItemPosition()]);dlg.dismiss();Toast.makeText(this,"播放设置已保存",Toast.LENGTH_SHORT).show();
+        }catch(Exception e){intro.setError("请输入 0–300 秒");}}));dlg.show();
+    }
     private void play(Line line,CatalogClient.Episode ep){
         Works.Choice primary=new Works.Choice(line.source,ep);List<Works.Choice> all=new ArrayList<>();
         for(Line l:lines)for(CatalogClient.Episode e:l.episodes)all.add(new Works.Choice(l.source,e));
         List<Works.Choice> plan=Works.fallback(primary,all);
         long pos=resume!=null&&!resume.finished()&&Works.episodeKey(ep.name).equals(Works.episodeKey(resume.episode))?resume.position:0;
-        try{startActivity(new Intent(this,PlayerActivity.class).putExtra("plan",Works.serializePlan(plan)).putExtra("position",pos).putExtra("title",work.primary().title+" · "+ep.name));}
-        catch(Exception e){Toast.makeText(this,"无法生成播放线路",Toast.LENGTH_LONG).show();}
+        try{
+            List<Works.Choice> selectedLine=new ArrayList<>();for(CatalogClient.Episode next:line.episodes)selectedLine.add(new Works.Choice(line.source,next));
+            JSONArray queue=Works.episodeQueue(primary,all,selectedLine);
+            startActivity(new Intent(this,PlayerActivity.class).putExtra("plan",Works.serializePlan(plan)).putExtra("queue",queue.toString()).putExtra("position",pos).putExtra("title",work.primary().title+" · "+ep.name));
+        }catch(Exception e){Toast.makeText(this,"无法生成播放线路",Toast.LENGTH_LONG).show();}
     }
     private void discover(){
         if(discovering>0)return;moreButton.setEnabled(false);
