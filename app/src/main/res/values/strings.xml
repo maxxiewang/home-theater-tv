@@ -1,7 +1,7 @@
 <resources xmlns:xliff="http://schemas.android.com/apk/res-auto">
 
     <!-- App -->
-    <string name="app_name">Home Theater</string>
+    <string name="app_name">小迪影视</string>
 
     <!-- Live -->
     <string name="epg_today">Today</string>
@@ -742,4 +742,10 @@
     <string name="content_translation_ocr_progress">Recognizing subtitles %1$d</string>
 
     <string name="setting_reload_sources">Reload sources</string>
+
+    <string name="xiaodi_movies">Movies</string>
+    <string name="xiaodi_series">Series</string>
+    <string name="xiaodi_variety">Variety</string>
+    <string name="xiaodi_anime">Animation</string>
+    <string name="xiaodi_other">More titles</string>
 </resources>

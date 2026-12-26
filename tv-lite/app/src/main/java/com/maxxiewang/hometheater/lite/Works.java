@@ -35,7 +35,7 @@ final class Works {
         String title=normal(f.title);
         if(title.isEmpty()||title.equals("未命名"))return "unique:"+f.site.key+":"+f.id;
         String kind=family(f.category);
-        if(f.site.type==9){kind=f.site.key.endsWith("tv")?"series":"movie";return "metadata:"+f.id;}
+        if(f.site.type==9){kind=f.site.key.endsWith("variety")?"variety":f.site.key.endsWith("tv")?"series":"movie";return "metadata:"+kind+":"+f.id;}
         return title+"|"+year(f.year)+"|"+kind;
     }
     static String fingerprint(CatalogClient.Site s){

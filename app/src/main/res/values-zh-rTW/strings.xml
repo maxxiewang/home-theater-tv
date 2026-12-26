@@ -1,7 +1,7 @@
 <resources xmlns:xliff="http://schemas.android.com/apk/res-auto">
 
     <!-- App -->
-    <string name="app_name">家庭影視</string>
+    <string name="app_name">小迪影視</string>
 
     <!-- Live -->
     <string name="epg_today">今天</string>
@@ -705,4 +705,10 @@
     <string name="content_translation_ocr_progress">正在辨識字幕 %1$d</string>
 
     <string name="setting_reload_sources">重新載入來源</string>
+
+    <string name="xiaodi_movies">電影</string>
+    <string name="xiaodi_series">劇集</string>
+    <string name="xiaodi_variety">綜藝</string>
+    <string name="xiaodi_anime">動漫</string>
+    <string name="xiaodi_other">其他更新</string>
 </resources>

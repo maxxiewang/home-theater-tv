@@ -46,6 +46,8 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
     private ActivitySearchBinding mBinding;
     private RecordAdapter mRecordAdapter;
     private WordAdapter mWordAdapter;
+    private long wordRequest;
+    private Runnable pendingWord;
 
     public static void start(Activity activity) {
         activity.startActivity(new Intent(activity, SearchActivity.class));
@@ -122,28 +124,32 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
     }
 
     private void getWord(String text) {
-        if (text.isEmpty()) getHot();
-        else getSuggest(text);
+        long ticket = ++wordRequest;
+        if (pendingWord != null) mBinding.keyword.removeCallbacks(pendingWord);
+        if (text.trim().isEmpty()) { getHot(ticket); return; }
+        // Preserve the original pinyin suggestion provider, and debounce remote input.
+        pendingWord = () -> { if (ticket == wordRequest && !isFinishing() && !isDestroyed()) getSuggest(text, ticket); };
+        mBinding.keyword.postDelayed(pendingWord, 300);
     }
 
-    private void getHot() {
+    private void getHot(long ticket) {
         mBinding.word.setText(R.string.search_hot);
         mWordAdapter.setItems(Word.objectFrom(Setting.getHot()).getData());
-        OkHttp.newCall("https://api.web.360kan.com/v1/rank?cat=1", Map.of(HttpHeaders.REFERER, "https://www.360kan.com/rank/general")).enqueue(getCallback(true));
+        OkHttp.newCall("https://api.web.360kan.com/v1/rank?cat=1", Map.of(HttpHeaders.REFERER, "https://www.360kan.com/rank/general")).enqueue(getCallback(true, ticket));
     }
 
-    private void getSuggest(String text) {
+    private void getSuggest(String text, long ticket) {
         mBinding.word.setText(R.string.search_suggest);
-        OkHttp.newCall("https://suggest.video.iqiyi.com/?if=mobile&key=" + Uri.encode(ZhuToPin.get(text))).enqueue(getCallback(false));
+        OkHttp.newCall("https://suggest.video.iqiyi.com/?if=mobile&key=" + Uri.encode(ZhuToPin.get(text))).enqueue(getCallback(false, ticket));
     }
 
-    private Callback getCallback(boolean hot) {
+    private Callback getCallback(boolean hot, long ticket) {
         return new Callback() {
             @Override
             public void onResponse(@NonNull Call call, @NonNull Response response) throws IOException {
                 String result = response.body().string();
                 if (TextUtils.isEmpty(result)) return;
-                App.post(() -> setAdapter(result, hot));
+                App.post(() -> { if (ticket == wordRequest && !isFinishing() && !isDestroyed()) setAdapter(result, hot); });
             }
         };
     }

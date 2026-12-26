@@ -35,6 +35,7 @@ import java.util.stream.Collectors;
 public class VodConfig extends BaseConfig {
 
     private static final String TAG = VodConfig.class.getSimpleName();
+    private static final String PRESET = "assets://xiaodi-default-sources.json";
 
     private Site home;
     private String wall;
@@ -75,7 +76,7 @@ public class VodConfig extends BaseConfig {
     }
 
     public VodConfig init() {
-        return config(Config.vod());
+        return config(defaultConfig());
     }
 
     public VodConfig config(Config config) {
@@ -124,7 +125,9 @@ public class VodConfig extends BaseConfig {
 
     @Override
     protected Config defaultConfig() {
-        return Config.vod();
+        Config selected = Config.vod();
+        if (!selected.isEmpty()) return selected;
+        return Config.find(PRESET, App.get().getString(com.fongmi.android.tv.R.string.app_name), VOD);
     }
 
     @Override
@@ -146,12 +149,24 @@ public class VodConfig extends BaseConfig {
         NodeRuntimeApi.LoadedConfig loaded = null;
         try {
             if (node) loaded = runtime.loadConfig(config.getUrl());
-            String json = node ? loaded.json() : Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
+            String json = node ? loaded.json() : PRESET.equals(config.getUrl()) ? readPreset() : Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
             runtime.prune(loaded, Config.getAll(VOD).stream().map(Config::getUrl).toList(), config.getUrl());
             checkJson(config, Json.parse(json).getAsJsonObject(), loaded);
         } catch (Throwable e) {
             if (node) runtime.fail(loaded);
             throw e;
+        }
+    }
+
+    private String readPreset() throws java.io.IOException {
+        try (java.io.InputStream in = App.get().getAssets().open("xiaodi-default-sources.json");
+             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192]; int n;
+            while ((n = in.read(buffer)) != -1) {
+                if (out.size() + n > 2 * 1024 * 1024) throw new java.io.IOException("Preset too large");
+                out.write(buffer, 0, n);
+            }
+            return new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
         }
     }
 

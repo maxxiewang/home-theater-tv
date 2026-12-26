@@ -13,6 +13,7 @@ import androidx.annotation.Nullable;
 import androidx.core.splashscreen.SplashScreen;
 import androidx.leanback.widget.ArrayObjectAdapter;
 import androidx.leanback.widget.FocusHighlight;
+import androidx.leanback.widget.HeaderItem;
 import androidx.leanback.widget.HorizontalGridView;
 import androidx.leanback.widget.ItemBridgeAdapter;
 import androidx.leanback.widget.ListRow;
@@ -63,6 +64,7 @@ import com.fongmi.android.tv.ui.presenter.HistoryPresenter;
 import com.fongmi.android.tv.ui.presenter.ProgressPresenter;
 import com.fongmi.android.tv.ui.presenter.VodPresenter;
 import com.fongmi.android.tv.utils.Clock;
+import com.fongmi.android.tv.utils.HomeShelf;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.Notify;
@@ -306,7 +308,29 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private void addVideo(Result result) {
         Style style = result.getStyle(getHome().getStyle());
         if (style.isList()) mAdapter.addAll(mAdapter.size(), result.getList());
+        else if (getHome().getType() <= 1 && result.getList().stream().noneMatch(Vod::isAction)) addShelves(result.getList(), style);
         else addGrid(result.getList(), style);
+    }
+
+    /** Native Leanback rows: retain stock focus, click, playback and site semantics. */
+    private void addShelves(List<Vod> items, Style style) {
+        if (mVodPresenter == null || !mVodPresenter.matches(style)) mVodPresenter = new VodPresenter(this, style);
+        java.util.Map<HomeShelf, List<Vod>> groups = new java.util.EnumMap<>(HomeShelf.class);
+        for (Vod vod : items) groups.computeIfAbsent(HomeShelf.classify(vod.getTypeName()), key -> new ArrayList<>()).add(vod);
+        for (HomeShelf shelf : HomeShelf.values()) {
+            List<Vod> list = groups.get(shelf);
+            if (list == null || list.isEmpty()) continue;
+            ArrayObjectAdapter adapter = new ArrayObjectAdapter(mVodPresenter);
+            adapter.addAll(0, list);
+            int res = switch (shelf) {
+                case MOVIE -> R.string.xiaodi_movies;
+                case SERIES -> R.string.xiaodi_series;
+                case VARIETY -> R.string.xiaodi_variety;
+                case ANIME -> R.string.xiaodi_anime;
+                case OTHER -> R.string.xiaodi_other;
+            };
+            mAdapter.add(new ListRow(new HeaderItem(getString(res)), adapter));
+        }
     }
 
     private void addGrid(List<Vod> items, Style style) {

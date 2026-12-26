@@ -14,6 +14,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.GridLayout;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -32,7 +33,7 @@ import java.util.concurrent.Executors;
 
 /** One work, multiple source/line groups, local progress and explicit episode selection. */
 public class DetailActivity extends Activity {
-    private static final int BG=0xff101821, FG=0xffe4edf5, ACCENT=0xff7ad8ab;
+    private static final int BG=0xff101014, FG=0xfff4f4f5, ACCENT=0xffef454a;
     private final ExecutorService io=Executors.newFixedThreadPool(5);
     private final ExecutorService imageIo=Executors.newSingleThreadExecutor();
     private final List<Line> lines=new ArrayList<>();
@@ -40,7 +41,7 @@ public class DetailActivity extends Activity {
     private final List<CatalogClient.Site> configured=new ArrayList<>();
     private Works.Work work;private HistoryStore history;private HistoryStore.Entry resume;private Favorites favorites;private PlaybackPrefs prefs;private Button favoriteButton;
     private TextView title,info,status,lineLabel;private ImageView poster;
-    private LinearLayout lineButtons;private GridLayout episodeGrid;private Button resumeButton,moreButton;
+    private LinearLayout lineButtons;private GridLayout episodeGrid;private Button resumeButton,moreButton,playButton;
     private Line selected;private int pending=0,checked=0,failed=0,discovering=0;
     private boolean closed=false,userSelected=false;
     static final class Line{
@@ -55,24 +56,29 @@ public class DetailActivity extends Activity {
             String raw=getIntent().getStringExtra("sites");if(raw!=null){JSONArray a=new JSONArray(raw);for(int i=0;i<Math.min(a.length(),40);i++)configured.add(Works.site(a.getJSONObject(i)));}
         }catch(Exception e){finish();return;}
         resume=history.find(work.key);
-        LinearLayout root=vertical();root.setBackgroundColor(BG);root.setPadding(dp(20),dp(10),dp(20),dp(10));
-        LinearLayout nav=horizontal();nav.addView(button("返回",v->finish()));
-        title=text(work.primary().title,24);title.setTypeface(null,Typeface.BOLD);title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        nav.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        resumeButton=button("继续观看",v->resume());resumeButton.setEnabled(resume!=null&&!resume.finished());nav.addView(resumeButton);
-        moreButton=button("找更多片源",v->discover());moreButton.setEnabled(!configured.isEmpty());root.addView(nav);
-        LinearLayout summary=horizontal();summary.setGravity(Gravity.TOP);
-        poster=new ImageView(this);poster.setImageResource(R.drawable.logo);poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(dp(98),dp(132));pp.setMargins(0,0,dp(14),0);summary.addView(poster,pp);
-        ScrollView descScroll=new ScrollView(this);info=text(work.subtitle()+"\n正在获取简介和线路…",15);info.setPadding(0,0,dp(8),0);descScroll.addView(info);
-        summary.addView(descScroll,new LinearLayout.LayoutParams(0,dp(132),1));root.addView(summary);
-        LinearLayout actions=horizontal();favoriteButton=button(favorites.get(work.key)==null?"收藏":"已收藏",v->toggleFavorite());
-        actions.addView(favoriteButton);actions.addView(button("播放设置",v->playbackSettings()));actions.addView(moreButton);root.addView(actions);
-        status=text("正在获取各来源的详情…",14);status.setTextColor(0xffa9c6cf);root.addView(status);
-        HorizontalScrollView lineScroll=new HorizontalScrollView(this);lineButtons=horizontal();lineScroll.addView(lineButtons);root.addView(lineScroll,new LinearLayout.LayoutParams(-1,dp(48)));
-        lineLabel=text("选择一条线路",15);lineLabel.setTextColor(ACCENT);root.addView(lineLabel);
-        ScrollView episodes=new ScrollView(this);episodeGrid=new GridLayout(this);episodeGrid.setColumnCount(columns());episodes.addView(episodeGrid);root.addView(episodes,new LinearLayout.LayoutParams(-1,0,1));
-        setContentView(root);nav.getChildAt(0).requestFocus();
+        LinearLayout root=vertical();root.setBackgroundColor(BG);root.setPadding(dp(22),dp(12),dp(22),dp(8));
+        LinearLayout nav=horizontal();Button back=button("返回",v->finish());nav.addView(back);TextView crumb=text("小迪影视   /   详情",15);crumb.setTextColor(0xffb3b3be);nav.addView(crumb);root.addView(nav);
+        ScrollView detailScroll=new ScrollView(this);detailScroll.setVerticalScrollBarEnabled(false);LinearLayout content=vertical();content.setPadding(0,0,0,dp(12));detailScroll.addView(content);root.addView(detailScroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout summary=horizontal();summary.setGravity(Gravity.TOP);summary.setBackground(background(0xff19191f,0));
+        LinearLayout copy=vertical();copy.setGravity(Gravity.CENTER_VERTICAL);copy.setPadding(dp(20),dp(9),dp(10),dp(9));
+        CatalogClient.Film primary=work.primary();TextView category=text(primary.category.isEmpty()?"精选影视":primary.category,13);category.setTextColor(ACCENT);copy.addView(category);
+        title=text(primary.title,30);title.setTypeface(null,Typeface.BOLD);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(title);
+        info=text(work.subtitle()+"\n正在获取简介和线路…",15);info.setTextColor(0xffc9c9d1);info.setMaxLines(5);info.setEllipsize(android.text.TextUtils.TruncateAt.END);info.setPadding(0,dp(6),dp(4),dp(6));copy.addView(info);
+        LinearLayout actions=horizontal();playButton=button("▶ 播放",v->startFirst());playButton.setEnabled(false);actions.addView(playButton);
+        resumeButton=button("继续观看",v->resume());resumeButton.setEnabled(resume!=null&&!resume.finished());actions.addView(resumeButton);
+        favoriteButton=button(favorites.get(work.key)==null?"＋ 收藏":"已收藏",v->toggleFavorite());actions.addView(favoriteButton);copy.addView(actions);
+        LinearLayout secondary=horizontal();moreButton=button("找更多片源",v->discover());moreButton.setEnabled(!configured.isEmpty());secondary.addView(moreButton);
+        secondary.addView(button("播放设置",v->playbackSettings()));secondary.addView(button("简介",v->new AlertDialog.Builder(this).setTitle(work.primary().title).setMessage(info.getText()).setPositiveButton("关闭",null).show()));copy.addView(secondary);
+        summary.addView(copy,new LinearLayout.LayoutParams(0,-1,1.8f));
+        FrameLayout art=new FrameLayout(this);poster=new ImageView(this);poster.setImageResource(R.drawable.logo);poster.setScaleType(ImageView.ScaleType.CENTER_CROP);art.addView(poster,new FrameLayout.LayoutParams(-1,-1));
+        View gradient=new View(this);gradient.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xff19191f,0x0019191f}));art.addView(gradient,new FrameLayout.LayoutParams(dp(50),-1,Gravity.LEFT));summary.addView(art,new LinearLayout.LayoutParams(0,-1,1));
+        content.addView(summary,new LinearLayout.LayoutParams(-1,dp(Math.max(240,Math.min(310,getResources().getConfiguration().screenHeightDp*0.58f)))));
+        TextView heading=text("播放线路",20);heading.setTypeface(null,Typeface.BOLD);heading.setPadding(dp(4),dp(17),0,dp(3));content.addView(heading);
+        status=text("正在获取各来源的详情…",13);status.setTextColor(0xffa7a7b1);content.addView(status);
+        HorizontalScrollView lineScroll=new HorizontalScrollView(this);lineScroll.setHorizontalScrollBarEnabled(false);lineButtons=horizontal();lineScroll.addView(lineButtons);content.addView(lineScroll,new LinearLayout.LayoutParams(-1,dp(50)));
+        lineLabel=text("选择一条线路",16);lineLabel.setPadding(dp(5),dp(8),0,dp(3));lineLabel.setTextColor(FG);content.addView(lineLabel);
+        episodeGrid=new GridLayout(this);episodeGrid.setColumnCount(columns());content.addView(episodeGrid,new LinearLayout.LayoutParams(-1,-2));
+        setContentView(root);back.requestFocus();
         loadPoster(work.poster());for(CatalogClient.Film f:new ArrayList<>(work.films))request(f);
     }
     private int columns(){return getResources().getConfiguration().screenWidthDp>=800?6:4;}
@@ -82,7 +88,7 @@ public class DetailActivity extends Activity {
     private GradientDrawable background(int color,int stroke){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(7));if(stroke!=0)d.setStroke(dp(2),stroke);return d;}
     private Button button(String label,View.OnClickListener listener){
         Button b=new Button(this);b.setText(label);b.setTextSize(14);b.setAllCaps(false);b.setTextColor(FG);b.setFocusable(true);b.setFocusableInTouchMode(true);b.setPadding(dp(10),0,dp(10),0);
-        StateListDrawable states=new StateListDrawable();states.addState(new int[]{android.R.attr.state_focused},background(0xff315845,ACCENT));states.addState(new int[]{android.R.attr.state_pressed},background(0xff315845,ACCENT));states.addState(new int[]{android.R.attr.state_selected},background(0xff365043,0));states.addState(new int[]{},background(0xff253543,0));b.setBackground(states);
+        StateListDrawable states=new StateListDrawable();states.addState(new int[]{android.R.attr.state_focused},background(0xff42424b,0xfff4f4f5));states.addState(new int[]{android.R.attr.state_pressed},background(0xff42424b,0xfff4f4f5));states.addState(new int[]{android.R.attr.state_selected},background(0xff3b2228,ACCENT));states.addState(new int[]{},background(0xff24242b,0));b.setBackground(states);
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,dp(40));p.setMargins(dp(3),dp(3),dp(3),dp(3));b.setLayoutParams(p);b.setOnClickListener(listener);return b;
     }
     private void loadPoster(String url){
@@ -129,7 +135,7 @@ public class DetailActivity extends Activity {
         if(pending==0&&discovering==0&&lines.isEmpty())lineLabel.setText("没有直连线路，可尝试搜索其他来源或更换配置。");
     }
     private void select(Line line){
-        selected=line;for(int i=0;i<lineButtons.getChildCount();i++){View v=lineButtons.getChildAt(i);v.setSelected(v.getTag()==line);}
+        selected=line;playButton.setEnabled(!line.episodes.isEmpty());for(int i=0;i<lineButtons.getChildCount();i++){View v=lineButtons.getChildAt(i);v.setSelected(v.getTag()==line);}
         episodeGrid.removeAllViews();lineLabel.setText(line.label+" · "+line.episodes.size()+" 个播放选项");
         int width=Math.max(dp(85),(getResources().getDisplayMetrics().widthPixels-dp(40+6*columns()))/columns());
         for(CatalogClient.Episode ep:line.episodes){
@@ -137,6 +143,13 @@ public class DetailActivity extends Activity {
             Button b=button(ep.name+(seen&&!resume.finished()?" ↻":""),v->play(line,ep));b.setSingleLine(true);b.setEllipsize(android.text.TextUtils.TruncateAt.END);
             GridLayout.LayoutParams p=new GridLayout.LayoutParams();p.width=width;p.height=dp(40);p.setMargins(dp(3),dp(3),dp(3),dp(3));b.setLayoutParams(p);episodeGrid.addView(b);
         }
+    }
+    private void startFirst(){
+        if(selected==null||selected.episodes.isEmpty()){Toast.makeText(this,"正在加载线路",Toast.LENGTH_SHORT).show();return;}
+        // Use the earliest known episode when labels can be ordered; otherwise keep source order.
+        CatalogClient.Episode first=selected.episodes.get(0);long best=Works.episodeOrder(first);
+        if(best>0)for(CatalogClient.Episode e:selected.episodes){long order=Works.episodeOrder(e);if(order>0&&order<best){best=order;first=e;}}
+        play(selected,first);
     }
     private void resume(){
         if(resume==null||resume.finished())return;
@@ -149,7 +162,7 @@ public class DetailActivity extends Activity {
     }
     private int episodeCount(CatalogClient.Film f){int n=0;for(Line l:lines)if(l.source.site.key.equals(f.site.key)&&l.source.id.equals(f.id))n=Math.max(n,l.episodes.size());return n;}
     private void toggleFavorite(){
-        if(favorites.get(work.key)!=null){favorites.remove(work.key);favoriteButton.setText("收藏");Toast.makeText(this,"已取消收藏",Toast.LENGTH_SHORT).show();}
+        if(favorites.get(work.key)!=null){favorites.remove(work.key);favoriteButton.setText("＋ 收藏");Toast.makeText(this,"已取消收藏",Toast.LENGTH_SHORT).show();}
         else {CatalogClient.Film f=selected==null?work.primary():selected.source;favorites.put(f,episodeCount(f));favoriteButton.setText("已收藏");Toast.makeText(this,"已收藏，可在首页查看更新",Toast.LENGTH_SHORT).show();}
     }
     private void playbackSettings(){

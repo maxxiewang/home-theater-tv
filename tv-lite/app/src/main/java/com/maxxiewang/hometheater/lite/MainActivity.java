@@ -24,6 +24,8 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.GridLayout;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -42,7 +44,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends Activity {
-    private static final int BG=Color.rgb(16,24,33), PANEL=Color.rgb(34,49,63), ACCENT=Color.rgb(122,216,171), FG=Color.rgb(226,238,246);
+    private static final int BG=0xff101014, PANEL=0xff24242b, ACCENT=0xffef454a, FG=0xfff4f4f5;
     private final ExecutorService io=Executors.newFixedThreadPool(3);
     private final ExecutorService searchPool=Executors.newFixedThreadPool(8);
     private final ExecutorService images=Executors.newFixedThreadPool(4);
@@ -62,7 +64,13 @@ public class MainActivity extends Activity {
     private HistoryStore history;private Favorites favorites;private TmdbClient tmdb;private PairServer pairing;private AlertDialog pairDialog;
     private int minYear=0;private double minRating=0;private String areaFilter="";
     private static final int PICK_CONFIG=410, VOICE_SEARCH=411;
-    private LinearLayout genreBar;
+    private LinearLayout sidebar,searchPane,browseBar,footer,shelves,content;
+    private TextView screenTitle,heroTitle,heroMeta,heroDescription;private ImageView heroPoster;private FrameLayout hero;
+    private Button heroAction,settingsButton,searchNav;private Works.Work heroWork;private String heroUrl="",currentSection="首页";private boolean searchingUi=false;
+    private final Map<String,Button> navigation=new java.util.LinkedHashMap<>();
+    private final Map<String,Rail> rails=new java.util.LinkedHashMap<>();
+    private int sidebarWidth;
+    private static final class Rail {final String key;final LinearLayout container,items;final HorizontalScrollView scrolling;Rail(String key,LinearLayout container,LinearLayout items,HorizontalScrollView scrolling){this.key=key;this.container=container;this.items=items;this.scrolling=scrolling;}}
     private static final class HomeGroup {
         final String name,key,info;final List<CatalogClient.Film> films;final boolean ok,metadata;
         HomeGroup(String key,String name,String info,List<CatalogClient.Film> films,boolean ok,boolean metadata){
@@ -76,41 +84,84 @@ public class MainActivity extends Activity {
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
     @Override public void onCreate(Bundle state){
         super.onCreate(state);history=new HistoryStore(this);favorites=new Favorites(this);tmdb=new TmdbClient(getPreferences(MODE_PRIVATE).getString("tmdb_token",""));getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        LinearLayout root=vertical();root.setPadding(dp(20),dp(10),dp(20),dp(10));root.setBackgroundColor(BG);
-        LinearLayout masthead=horizontal();
-        TextView heading=text("小迪影视",24);heading.setTextColor(ACCENT);heading.setTypeface(null,Typeface.BOLD);
-        masthead.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        homeButton=button("推荐首页",v->loadHome(false));trendingButton=button("热榜",v->loadHome(true));healthButton=button("片源状态",v->showHealth());
-        masthead.addView(homeButton);masthead.addView(button("我的",v->new AlertDialog.Builder(this).setTitle("我的影视").setItems(new String[]{"观看记录","收藏与追更","配置 TMDB 榜单"},(d,n)->{if(n==0)showHistory();else if(n==1)showFavorites(true);else tmdbSettings();}).setNegativeButton("关闭",null).show()));masthead.addView(trendingButton);masthead.addView(healthButton);
-        masthead.addView(button("关于",v->new AlertDialog.Builder(this).setTitle("关于 小迪影视")
-            .setMessage("本应用仅播放已获授权的直连媒体。\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\n\n热榜只提供影片信息，点击后搜索现有片源。开放经典电影资料来自 Wikimedia Commons，权利标记见档案页。")
-            .setPositiveButton("确定",null).show()));root.addView(masthead);
-        LinearLayout tools=horizontal();sourceButton=button("选择片源",this::chooseSource);
-        categoryButton=button("全部",this::chooseCategory);refreshButton=button("刷新源",v->loadSaved());
-        Button setup=button("配置片源",v->configure());tools.addView(sourceButton);tools.addView(categoryButton);tools.addView(refreshButton);tools.addView(setup);
-        root.addView(tools);
-        genreBar=horizontal();
-        for(String genre:new String[]{"精选","电影","剧集","综艺"}){
-            Button chip=button(genre,v->loadHome(false,genre.equals("精选")?"":genre));
-            chip.setLayoutParams(new LinearLayout.LayoutParams(0,dp(38),1));genreBar.addView(chip);
-        }
-        root.addView(genreBar);
-        LinearLayout search=horizontal();query=new EditText(this);query.setSingleLine(true);query.setTextColor(FG);query.setHintTextColor(0xffa8b7c4);
-        query.setHint("输入影片名，跨源搜索");query.setTextSize(16);query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        int widthDp=getResources().getConfiguration().screenWidthDp;sidebarWidth=widthDp>=850?148:120;
+        columns=widthDp>=1050?6:widthDp>=800?5:4;
+        LinearLayout root=horizontal();root.setGravity(Gravity.TOP);root.setBackgroundColor(BG);root.setPadding(dp(12),dp(12),dp(12),dp(8));
+        ScrollView navScroll=new ScrollView(this);navScroll.setVerticalScrollBarEnabled(false);sidebar=vertical();sidebar.setPadding(dp(6),dp(8),dp(6),dp(8));sidebar.setBackgroundColor(0xff15151b);
+        TextView brand=text("小迪影视",21);brand.setTextColor(ACCENT);brand.setTypeface(null,Typeface.BOLD);brand.setPadding(dp(8),dp(6),0,dp(18));sidebar.addView(brand);
+        searchNav=nav("搜索",()->{searchingUi=true;searchPane.setVisibility(View.VISIBLE);selectSection("搜索");query.requestFocus();});
+        homeButton=nav("首页",()->loadHome(false));
+        nav("电影",()->loadHome(false,"电影"));nav("剧集",()->loadHome(false,"剧集"));nav("综艺",()->loadHome(false,"综艺"));
+        trendingButton=nav("热榜",()->loadHome(true));
+        nav("收藏",()->showFavorites(true));nav("历史",()->showHistory());
+        settingsButton=nav("设置",()->showSettings());
+        navScroll.addView(sidebar,new ScrollView.LayoutParams(-1,-2));root.addView(navScroll,new LinearLayout.LayoutParams(dp(sidebarWidth),-1));
+        LinearLayout body=vertical();body.setPadding(dp(16),0,0,0);root.addView(body,new LinearLayout.LayoutParams(0,-1,1));
+        screenTitle=text("首页",24);screenTitle.setTypeface(null,Typeface.BOLD);screenTitle.setPadding(dp(5),0,0,dp(3));body.addView(screenTitle);
+        browseBar=horizontal();sourceButton=button("选择片源",this::chooseSource);categoryButton=button("全部",this::chooseCategory);refreshButton=button("刷新",v->loadSaved());
+        browseBar.addView(sourceButton);browseBar.addView(categoryButton);browseBar.addView(refreshButton);healthButton=button("片源状态",v->showHealth());browseBar.addView(healthButton);body.addView(browseBar);
+        searchPane=horizontal();query=new EditText(this);query.setSingleLine(true);query.setTextColor(FG);query.setHintTextColor(0xffa8a8b4);query.setTextSize(17);
+        query.setHint("片名、演员");query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         query.setOnEditorActionListener((t,action,event)->{if(action==EditorInfo.IME_ACTION_SEARCH){searchAll();return true;}return false;});
-        search.addView(query,new LinearLayout.LayoutParams(0,dp(48),1));voiceButton=button("语音",v->voiceSearch());phoneSearchButton=button("手机搜索",v->pairSearch());search.addView(voiceButton);search.addView(phoneSearchButton);scopeButton=button("全部源",v->chooseSearchScope());search.addView(scopeButton);search.addView(button("筛选",v->filterDialog()));searchButton=button("搜索",v->searchAll());search.addView(searchButton);root.addView(search);
-        status=text("请先添加影视点播配置",15);status.setTextColor(0xffbac9d4);root.addView(status);
-        scroll=new ScrollView(this);scroll.setFillViewport(false);grid=new GridLayout(this);
-        int widthDp=getResources().getConfiguration().screenWidthDp;columns=widthDp>=960?6:widthDp>=700?5:4;
-        grid.setColumnCount(columns);grid.setPadding(0,dp(4),0,dp(4));scroll.addView(grid,new ScrollView.LayoutParams(-1,-2));root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout footer=horizontal();footer.setGravity(Gravity.CENTER);
-        prev=button("上一页",v->{if(page>1)loadPage(category,page-1);});
-        next=button("下一页",v->{if(page<pageCount)loadPage(category,page+1);});
-        footer.addView(prev);footer.addView(next);root.addView(footer);setContentView(root);
-        controls();setup.requestFocus();
+        searchPane.addView(query,new LinearLayout.LayoutParams(0,dp(48),1));
+        voiceButton=button("语音",v->voiceSearch());phoneSearchButton=button("手机",v->pairSearch());searchPane.addView(voiceButton);searchPane.addView(phoneSearchButton);
+        scopeButton=button("全部源",v->chooseSearchScope());searchPane.addView(scopeButton);searchPane.addView(button("筛选",v->filterDialog()));searchButton=button("搜索",v->searchAll());searchPane.addView(searchButton);body.addView(searchPane);
+        status=text("正在加载影视首页",12);status.setTextColor(0xff9e9ea7);status.setSingleLine(true);status.setEllipsize(android.text.TextUtils.TruncateAt.END);status.setPadding(dp(5),0,dp(2),dp(3));body.addView(status);
+        scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);
+        content=vertical();content.setClipChildren(false);content.setClipToPadding(false);scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
+        hero=buildHero();content.addView(hero,new LinearLayout.LayoutParams(-1,dp(Math.max(195,Math.min(275,getResources().getConfiguration().screenHeightDp*0.48f)))));
+        shelves=vertical();shelves.setClipChildren(false);shelves.setClipToPadding(false);content.addView(shelves);
+        grid=new GridLayout(this);grid.setColumnCount(columns);grid.setClipChildren(false);grid.setClipToPadding(false);grid.setPadding(0,dp(4),0,dp(4));content.addView(grid);
+        body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        footer=horizontal();footer.setGravity(Gravity.CENTER);prev=button("上一页",v->{if(page>1)loadPage(category,page-1);});next=button("下一页",v->{if(page<pageCount)loadPage(category,page+1);});footer.addView(prev);footer.addView(next);body.addView(footer);
+        setContentView(root);controls();settingsButton.requestFocus();
         loadStartupSources(false);
     }
 
+    private Button nav(String label,Runnable action){
+        Button b=button(label,v->action.run());b.setId(View.generateViewId());b.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);b.setTextSize(16);
+        b.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(43)));sidebar.addView(b);navigation.put(label,b);return b;
+    }
+    private void selectSection(String label){
+        currentSection=label;screenTitle.setText(label);
+        for(Map.Entry<String,Button> e:navigation.entrySet())e.getValue().setSelected(e.getKey().equals(label));
+    }
+    private void showSettings(){
+        new AlertDialog.Builder(this).setTitle("设置 · 小迪影视").setItems(new String[]{"选择片源 / 分类","配置片源","检查片源状态","刷新首页","配置 TMDB 热榜","关于"},(d,n)->{
+            if(n==0){if(!sites.isEmpty())chooseSource(null);else configure();}
+            else if(n==1)configure();else if(n==2)showHealth();else if(n==3)loadSaved();else if(n==4)tmdbSettings();
+            else new AlertDialog.Builder(this).setTitle("关于 小迪影视").setMessage("仅播放已获授权的直连媒体。\nThis product uses the TMDB API but is not endorsed or certified by TMDB.\n热榜仅提供影片信息，不代表可播放。").setPositiveButton("关闭",null).show();
+        }).setNegativeButton("取消",null).show();
+    }
+    private FrameLayout buildHero(){
+        FrameLayout frame=new FrameLayout(this);frame.setBackground(shape(0xff1a1a21,0));frame.setClipToOutline(true);
+        LinearLayout scene=horizontal();scene.setGravity(Gravity.TOP);frame.addView(scene,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout copy=vertical();copy.setGravity(Gravity.CENTER_VERTICAL);copy.setPadding(dp(18),dp(10),dp(10),dp(10));scene.addView(copy,new LinearLayout.LayoutParams(0,-1,1.55f));
+        TextView eyebrow=text("今日精选",12);eyebrow.setTextColor(ACCENT);eyebrow.setTypeface(null,Typeface.BOLD);copy.addView(eyebrow);
+        heroTitle=text("正在加载",30);heroTitle.setTypeface(null,Typeface.BOLD);heroTitle.setMaxLines(2);heroTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(heroTitle);
+        heroMeta=text("",14);heroMeta.setTextColor(0xffbcbcc5);heroMeta.setPadding(0,dp(4),0,dp(4));heroMeta.setMaxLines(2);heroMeta.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(heroMeta);
+        heroDescription=text("从多个片源发现影片。",14);heroDescription.setTextColor(0xffc5c5cc);heroDescription.setMaxLines(3);heroDescription.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(heroDescription);
+        heroAction=button("查看详情",v->{if(heroWork!=null)openOrLookup(heroWork);});heroAction.setEnabled(false);LinearLayout.LayoutParams cta=new LinearLayout.LayoutParams(dp(145),dp(42));cta.topMargin=dp(10);copy.addView(heroAction,cta);
+        FrameLayout art=new FrameLayout(this);heroPoster=new ImageView(this);heroPoster.setImageResource(R.drawable.logo);heroPoster.setScaleType(ImageView.ScaleType.CENTER_CROP);art.addView(heroPoster,new FrameLayout.LayoutParams(-1,-1));
+        View gradient=new View(this);gradient.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xff1a1a21,0x001a1a21}));art.addView(gradient,new FrameLayout.LayoutParams(dp(54),-1,Gravity.LEFT));scene.addView(art,new LinearLayout.LayoutParams(0,-1,1f));return frame;
+    }
+    private void openOrLookup(Works.Work work){if(work.primary().site.type==9)lookupRecommendation(work.primary());else openWork(work);}
+    private void updateHero(Works.Work w){
+        if(!homeMode||w==null)return;heroWork=w;CatalogClient.Film f=w.primary();
+        heroTitle.setText(f.title);heroMeta.setText(w.subtitle());String desc=android.text.Html.fromHtml(f.description==null?"":f.description,android.text.Html.FROM_HTML_MODE_LEGACY).toString().replaceAll("\\s+"," ").trim();
+        heroDescription.setText(desc.isEmpty()?(f.category.isEmpty()?"点击查看选集和播放线路":f.category+" · 点击查看详情"):desc);
+        heroAction.setEnabled(true);heroAction.setText(f.site.type==9?"搜索片源":"查看详情");
+        String url=w.poster();if(!url.equals(heroUrl)){heroUrl=url;heroPoster.setImageResource(R.drawable.logo);poster(url,heroPoster);}
+    }
+    private Rail railFor(String key){
+        Rail r=rails.get(key);if(r!=null)return r;
+        LinearLayout container=vertical();container.setPadding(0,dp(14),0,dp(4));container.setClipChildren(false);container.setClipToPadding(false);
+        TextView title=text(TvShelves.label(key),20);title.setTypeface(null,Typeface.BOLD);title.setPadding(dp(5),0,0,dp(4));container.addView(title);
+        HorizontalScrollView hsv=new HorizontalScrollView(this);hsv.setHorizontalScrollBarEnabled(false);hsv.setClipToPadding(false);hsv.setPadding(dp(5),dp(5),dp(13),dp(8));
+        LinearLayout row=horizontal();row.setGravity(Gravity.TOP);row.setClipChildren(false);row.setClipToPadding(false);hsv.addView(row,new HorizontalScrollView.LayoutParams(-2,-2));container.addView(hsv);
+        r=new Rail(key,container,row,hsv);int pos=0;for(int i=0;i<shelves.getChildCount();i++)if(TvShelves.order(String.valueOf(shelves.getChildAt(i).getTag()))<=TvShelves.order(key))pos++;
+        container.setTag(key);shelves.addView(container,pos);rails.put(key,r);return r;
+    }
     private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
     private LinearLayout horizontal(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
     private TextView text(String t,float size){TextView tv=new TextView(this);tv.setText(t);tv.setTextColor(FG);tv.setTextSize(size);return tv;}
@@ -128,7 +179,8 @@ public class MainActivity extends Activity {
     }
     private void controls(){
         sourceButton.setEnabled(!sites.isEmpty());categoryButton.setEnabled(!homeMode&&!searchMode&&!categories.isEmpty());
-        genreBar.setVisibility(homeMode?View.VISIBLE:View.GONE);
+        hero.setVisibility(homeMode?View.VISIBLE:View.GONE);shelves.setVisibility(homeMode?View.VISIBLE:View.GONE);grid.setVisibility(homeMode?View.GONE:View.VISIBLE);
+        searchPane.setVisibility(searchingUi?View.VISIBLE:View.GONE);browseBar.setVisibility(!homeMode&&!searchMode?View.VISIBLE:View.GONE);footer.setVisibility(!homeMode&&!searchMode?View.VISIBLE:View.GONE);
         homeButton.setEnabled(!sites.isEmpty());healthButton.setEnabled(!sites.isEmpty());trendingButton.setEnabled(!sites.isEmpty()||tmdb.enabled());trendingButton.setVisibility(View.VISIBLE);
         searchButton.setEnabled(!sites.isEmpty());voiceButton.setEnabled(!sites.isEmpty());phoneSearchButton.setEnabled(!sites.isEmpty());scopeButton.setEnabled(!sites.isEmpty());prev.setEnabled(!homeMode&&!searchMode&&page>1);next.setEnabled(!homeMode&&!searchMode&&page<pageCount);
     }
@@ -224,7 +276,13 @@ public class MainActivity extends Activity {
         if(!areaFilter.isEmpty()&&!f.area.contains(areaFilter)&&!(areaFilter.equals("中国香港")&&f.area.contains("香港"))&&!(areaFilter.equals("中国台湾")&&f.area.contains("台湾")))return false;
         return true;
     }
-    private void applyFilters(){for(java.util.Map.Entry<String,WorkCard> e:cards.entrySet())e.getValue().box.setVisibility(e.getKey().startsWith("history:")||e.getKey().startsWith("favorite:")||passes(e.getValue().work)?View.VISIBLE:View.GONE);}
+    private void applyFilters(){for(java.util.Map.Entry<String,WorkCard> e:cards.entrySet())e.getValue().box.setVisibility(e.getKey().startsWith("history:")||e.getKey().startsWith("favorite:")||passes(e.getValue().work)?View.VISIBLE:View.GONE);
+        if(homeMode){refreshRailFocus();if(heroWork!=null&&!passes(heroWork)){for(WorkCard c:cards.values())if(c.box.getVisibility()==View.VISIBLE){updateHero(c.work);break;}}}}
+    private void refreshRailFocus(){
+        Button nav=navigation.get(currentSection);for(Rail rail:rails.values()){boolean first=true;for(int i=0;i<rail.items.getChildCount();i++){
+            View card=rail.items.getChildAt(i);card.setNextFocusLeftId(View.NO_ID);if(first&&card.getVisibility()==View.VISIBLE){if(nav!=null)card.setNextFocusLeftId(nav.getId());first=false;}
+        }rail.container.setVisibility(first?View.GONE:View.VISIBLE);}
+    }
     private int visibleCount(){int n=0;for(WorkCard c:cards.values())if(c.box.getVisibility()==View.VISIBLE)n++;return n;}
     private void configureUrl(){
         EditText input=new EditText(this);input.setSingleLine(true);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
@@ -344,7 +402,7 @@ public class MainActivity extends Activity {
             if(save)e.putString("config",url).putString("local_json",local);e.apply();
         }catch(Exception ignored){}
         category="";categoryName="全部";categories=Collections.emptyList();searchMode=false;
-        sourceButton.setText(sites.get(0).name);categoryButton.setText("全部");controls();
+        sourceButton.setText(sites.get(0).name);categoryButton.setText("全部");controls();if(settingsButton.hasFocus())homeButton.requestFocus();
         if(cfg.skipped>0)Toast.makeText(this,"已跳过 "+cfg.skipped+" 个不兼容来源",Toast.LENGTH_LONG).show();
         loadHome(false);
     }
@@ -374,7 +432,7 @@ public class MainActivity extends Activity {
     }
     private void loadPage(String cat,int number){
         if(sites.isEmpty())return;
-        CatalogClient.Site site=sites.get(selected);int token=++generation;searchMode=false;homeMode=false;status.setText("正在加载 "+site.name+" …");
+        CatalogClient.Site site=sites.get(selected);int token=++generation;searchMode=false;homeMode=false;searchingUi=false;selectSection("片源浏览");controls();status.setText("正在加载 "+site.name+" …");
         prev.setEnabled(false);next.setEnabled(false);
         io.execute(()->{
             try{
@@ -390,7 +448,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(()->{
                     if(stale(token))return;
                     if(!newCategories.isEmpty())categories=newCategories;else if(!p.categories.isEmpty())categories=p.categories;
-                    category=c;categoryName=n;categoryButton.setText(n);page=p.page;pageCount=p.pageCount;
+                    category=c;categoryName=n;categoryButton.setText(n);page=p.page;pageCount=p.pageCount;searchingUi=false;selectSection("片源浏览");
                     display(p.films,site.name+" · "+n+" · 第 "+page+"/"+pageCount+" 页 · "+p.films.size()+" 项");
                 });
             }catch(Exception e){failure(token,"片源暂不可用",e);}
@@ -409,7 +467,7 @@ public class MainActivity extends Activity {
         String keyword=query.getText().toString().trim();if(keyword.isEmpty()){loadHome(false);return;}
         List<CatalogClient.Site> snapshot=new ArrayList<>();for(CatalogClient.Site site:sites)if(site.searchable&&(searchScope.isEmpty()||searchScope.equals(site.key)))snapshot.add(site);
         if(snapshot.isEmpty()){status.setText("没有启用搜索的片源");return;}
-        searchMode=true;homeMode=false;int token=++generation;clearGrid();scroll.scrollTo(0,0);
+        searchMode=true;homeMode=false;searchingUi=true;selectSection("搜索");int token=++generation;clearGrid();scroll.scrollTo(0,0);
         status.setText("跨 "+snapshot.size()+" 个片源搜索…");controls();
         io.execute(()->{
             CompletionService<List<CatalogClient.Film>> cs=new ExecutorCompletionService<>(searchPool);
@@ -472,12 +530,12 @@ public class MainActivity extends Activity {
     private int addHistory(int limit,boolean includeFinished){
         List<CatalogClient.Film> recent=new ArrayList<>();
         for(HistoryStore.Entry e:history.list())try{CatalogClient.Film f=e.film(sites);if(f!=null&&(includeFinished||!e.finished())){recent.add(f);if(recent.size()>=limit)break;}}catch(Exception ignored){}
-        if(!recent.isEmpty()){heading(includeFinished?"观看记录":"继续观看");for(CatalogClient.Film f:recent)appendFilm(f,"history:");}
+        if(!recent.isEmpty()){if(!homeMode)heading(includeFinished?"观看记录":"继续观看");for(CatalogClient.Film f:recent)appendFilm(f,"history:");}
         return recent.size();
     }
     private void showFavorites(boolean check){
         if(sites.isEmpty()){status.setText("请先添加片源");return;}
-        int token=++generation;homeMode=false;searchMode=true;clearGrid();controls();scroll.scrollTo(0,0);
+        int token=++generation;homeMode=false;searchMode=true;searchingUi=false;selectSection("收藏");clearGrid();controls();scroll.scrollTo(0,0);
         List<Favorites.Entry> lookup=new ArrayList<>();
         for(Favorites.Entry e:favorites.list())try{CatalogClient.Film f=e.film(sites);if(f!=null){appendFilm(f,"favorite:");if(lookup.size()<30)lookup.add(e);}}catch(Exception ignored){}
         status.setText("收藏 · "+cards.size()+" 部"+(check?" · 检查最新集数（最多30部）":""));
@@ -499,7 +557,7 @@ public class MainActivity extends Activity {
     }
     private void showHistory(){
         if(sites.isEmpty()){status.setText("请先添加片源");return;}
-        generation++;homeMode=false;searchMode=true;clearGrid();scroll.scrollTo(0,0);controls();
+        generation++;homeMode=false;searchMode=true;searchingUi=false;selectSection("历史");clearGrid();scroll.scrollTo(0,0);controls();
         int n=addHistory(100,true);status.setText(n==0?"暂无观看记录":"观看记录 · "+n+" 部");
     }
     private void group(String label,List<CatalogClient.Film> films,int limit){
@@ -509,14 +567,15 @@ public class MainActivity extends Activity {
     private void loadHome(boolean trendingOnly,String genre){
         if(sites.isEmpty()&&!tmdb.enabled())return;
         boolean realTrending=trendingOnly&&(tmdb.enabled()||!recommendations.isEmpty());
-        int token=++generation;homeMode=true;searchMode=false;clearGrid();scroll.scrollTo(0,0);controls();
-        if(!trendingOnly&&genre.isEmpty())addHistory(columns,false);
-        heading(realTrending?"今日热榜":trendingOnly?"多源推荐（按来源覆盖数，不代表人气）":genre.isEmpty()?"为你推荐":genre+" · 最新更新");
+        int token=++generation;homeMode=true;searchMode=false;searchingUi=false;selectSection(trendingOnly?"热榜":genre.isEmpty()?"首页":genre);clearGrid();scroll.scrollTo(0,0);controls();
+        if(!trendingOnly&&genre.isEmpty())addHistory(12,false);
+
         List<CatalogClient.Site> snapshot=new ArrayList<>();
         if(!realTrending){for(CatalogClient.Site site:sites){if(snapshot.size()>=24)break;snapshot.add(site);}sourceHealth.clear();}
         String rec=genre.equals("综艺")?"":recommendations;final TmdbClient direct=tmdb;
         List<String> trends=direct.enabled()?(genre.equals("综艺")?Collections.singletonList("variety"):genre.equals("电影")?Collections.singletonList("movie"):genre.equals("剧集")?Collections.singletonList("tv"):java.util.Arrays.asList("movie","tv","variety")):rec.isEmpty()?Collections.emptyList():genre.equals("电影")?Collections.singletonList("movie"):genre.equals("剧集")?Collections.singletonList("tv"):java.util.Arrays.asList("movie","tv");
-        int total=snapshot.size()+trends.size();final String homeLabel=realTrending?"TMDB 热榜":trendingOnly?"多源推荐":genre.isEmpty()?"推荐首页":genre+" · 各源最新";
+        int extra=(!trendingOnly&&genre.isEmpty())?Math.min(2,snapshot.size())*3:0;
+        int total=snapshot.size()+trends.size()+extra;final String homeLabel=realTrending?"TMDB 热榜":trendingOnly?"多源推荐":genre.isEmpty()?"推荐首页":genre+" · 各源最新";
         status.setText("正在加载"+homeLabel+" · "+snapshot.size()+" 个来源");
         io.execute(()->{
             CompletionService<HomeGroup> cs=new ExecutorCompletionService<>(searchPool);
@@ -532,6 +591,16 @@ public class MainActivity extends Activity {
                 try{CatalogClient.Page p=CatalogClient.sourceHome(site,genre);return new HomeGroup(site.key,site.name,p.films.size()+" 项 · "+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started)+"ms",p.films,true,false);}
                 catch(Exception e){return new HomeGroup(site.key,site.name,shortError(e),Collections.emptyList(),false,false);}
             }));
+            // General homepage gets a quick mixed feed first, then bounded category feeds
+            // from two sources so the rails are not dominated by whichever shows updated last.
+            if(extra>0)for(int i=0;i<Math.min(2,snapshot.size());i++){
+                final CatalogClient.Site site=snapshot.get(i);
+                for(String kind:new String[]{"电影","剧集","综艺"})pending.add(cs.submit(()->{
+                    if(dead||generation!=token)return new HomeGroup(site.key+"|"+kind,site.name,"取消",Collections.emptyList(),false,false);
+                    try{CatalogClient.Page page=CatalogClient.sourceHome(site,kind);return new HomeGroup(site.key+"|"+kind,site.name+" · "+kind,page.films.size()+" 项",page.films,true,false);}
+                    catch(Exception e){return new HomeGroup(site.key+"|"+kind,site.name+" · "+kind,shortError(e),Collections.emptyList(),false,false);}
+                }));
+            }
             int done=0,items=0,failed=0;long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
             try{
                 while(done<pending.size()&&!dead&&generation==token){
@@ -545,7 +614,7 @@ public class MainActivity extends Activity {
                         items+=Math.min(limit,g.films.size());
                         final int d=done,n=items;
                         runOnUiThread(()->{if(!stale(token)){
-                            if(!g.metadata)sourceHealth.put(g.key,g.ok?"目录可访问 · "+g.info:"失败 · "+g.info);
+                            if(!g.metadata&&!g.key.contains("|"))sourceHealth.put(g.key,g.ok?"目录可访问 · "+g.info:"失败 · "+g.info);
                             group(g.name+(g.metadata?"（"+g.info+"）":genre.isEmpty()?" · 来源首页":" · "+genre+"最新"),g.films,limit);
                             status.setText(homeLabel+" · "+workCount()+" 部 / "+n+" 条 · "+d+"/"+total+" 个目录已返回");
                         }});
@@ -557,12 +626,12 @@ public class MainActivity extends Activity {
             runOnUiThread(()->{if(!stale(token)){
                 if(!realTrending)for(CatalogClient.Site site:snapshot)if(!sourceHealth.containsKey(site.key))sourceHealth.put(site.key,"未在45秒内响应");
                 if(realTrending&&n==0&&!sites.isEmpty()){Toast.makeText(this,"TMDB 热榜暂不可用，改为显示来源推荐",Toast.LENGTH_LONG).show();loadHome(false,genre);return;}
-                if(!realTrending)sortUnified("",true,trendingOnly);
+                if(!realTrending)sortUnified("",true,trendingOnly);if(heroWork==null){for(WorkCard card:cards.values())if(card.box.getVisibility()==View.VISIBLE){updateHero(card.work);break;}}if(heroWork==null){heroTitle.setText("暂时没有可展示内容");heroDescription.setText("可从设置检查片源，或使用搜索。");}
                 status.setText(homeLabel+" · "+workCount()+" 部 / "+n+" 条 · "+(d-f)+"/"+total+" 目录成功"+(f>0?" · "+f+" 失败":"")+(d<total?" · "+(total-d)+" 超时":"")+(n==0?" · 暂无可展示内容":"")+(realTrending?" · 热榜仅用于检索":sites.size()>snapshot.size()?" · 首页最多展示24个源":"")+(recommendations.isEmpty()&&!direct.enabled()&&genre.isEmpty()?" · 可配置 TMDB 热榜":""));
             }});
         });
     }
-    private int cardWidth(){return Math.max(dp(90),(getResources().getDisplayMetrics().widthPixels-dp(40+10*columns))/columns);}
+    private int cardWidth(){return homeMode?dp(getResources().getConfiguration().screenWidthDp>=900?155:135):Math.max(dp(78),(getResources().getDisplayMetrics().widthPixels-dp(sidebarWidth+48+10*columns))/columns);}
     private void sortUnified(String keyword,boolean latest){sortUnified(keyword,latest,false);}
     private void sortUnified(String keyword,boolean latest,boolean bySources){
         List<WorkCard> sorted=new ArrayList<>();WorkCard focused=null;
@@ -580,11 +649,12 @@ public class MainActivity extends Activity {
             return 0;
         });
         int y=scroll.getScrollY();
-        for(WorkCard card:sorted)grid.removeView(card.box);
-        for(WorkCard card:sorted)grid.addView(card.box);
-        final WorkCard target=focused;final int token=generation;scroll.post(()->{if(!stale(token)){if(target!=null)target.box.requestFocus();else scroll.scrollTo(0,y);}});
+        Map<ViewGroup,List<WorkCard>> parents=new java.util.LinkedHashMap<>();
+        for(WorkCard card:sorted)if(card.box.getParent() instanceof ViewGroup)parents.computeIfAbsent((ViewGroup)card.box.getParent(),k->new ArrayList<>()).add(card);
+        for(Map.Entry<ViewGroup,List<WorkCard>> entry:parents.entrySet()){ViewGroup parent=entry.getKey();for(WorkCard card:entry.getValue())parent.removeView(card.box);for(WorkCard card:entry.getValue())parent.addView(card.box);}
+        if(homeMode)refreshRailFocus();final WorkCard target=focused;final int token=generation;scroll.post(()->{if(!stale(token)){if(target!=null)target.box.requestFocus();else scroll.scrollTo(0,y);}});
     }
-    private void clearGrid(){grid.removeAllViews();cards.clear();}
+    private void clearGrid(){grid.removeAllViews();shelves.removeAllViews();rails.clear();cards.clear();heroWork=null;heroUrl="";heroPoster.setTag("");heroPoster.setImageResource(R.drawable.logo);heroTitle.setText("正在加载");heroMeta.setText("");heroDescription.setText("从多个片源发现影片。");heroAction.setEnabled(false);}
     private int workCount(){int n=0;for(String k:cards.keySet())if(!k.startsWith("history:"))n++;return n;}
     private void display(List<CatalogClient.Film> films,String label){
         clearGrid();status.setText(label+(films.isEmpty()?" · 暂无内容":""));
@@ -595,23 +665,30 @@ public class MainActivity extends Activity {
         final Works.Work work;final LinearLayout box;final TextView small;final ImageView image;String shownPoster="";
         WorkCard(Works.Work w){
             work=w;int width=cardWidth();CatalogClient.Film f=w.primary();
-            box=vertical();box.setGravity(Gravity.TOP);box.setFocusable(true);box.setFocusableInTouchMode(true);box.setClickable(true);
+            box=vertical();box.setId(View.generateViewId());box.setGravity(Gravity.TOP);box.setFocusable(true);box.setFocusableInTouchMode(true);box.setClickable(true);
             box.setBackground(focusBackground());box.setPadding(dp(5),dp(5),dp(5),dp(6));
-            GridLayout.LayoutParams gp=new GridLayout.LayoutParams();gp.width=width;gp.height=-2;gp.setMargins(dp(5),dp(5),dp(5),dp(5));box.setLayoutParams(gp);
-            image=new ImageView(MainActivity.this);image.setBackgroundColor(0xff263f46);image.setImageResource(R.drawable.logo);image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            box.addView(image,new LinearLayout.LayoutParams(-1,(int)(width*1.25f)));
+            if(homeMode){LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(width,-2);rp.setMargins(dp(5),dp(6),dp(7),dp(6));box.setLayoutParams(rp);}
+            else{GridLayout.LayoutParams gp=new GridLayout.LayoutParams();gp.width=width;gp.height=-2;gp.setMargins(dp(5),dp(5),dp(5),dp(5));box.setLayoutParams(gp);}
+            image=new ImageView(MainActivity.this);image.setBackgroundColor(0xff25252c);image.setImageResource(R.drawable.logo);image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            box.addView(image,new LinearLayout.LayoutParams(-1,(int)(width*1.38f)));
             TextView title=text(f.title,15);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);box.addView(title);
             small=text("",11);small.setMaxLines(2);small.setEllipsize(android.text.TextUtils.TruncateAt.END);small.setTextColor(0xffb5c6cc);box.addView(small);
-            box.setOnClickListener(v->{if(work.primary().site.type==9)lookupRecommendation(work.primary());else openWork(work);});update();
+            box.setOnClickListener(v->openOrLookup(work));box.setOnFocusChangeListener((v,foc)->{v.animate().scaleX(foc?1.045f:1f).scaleY(foc?1.045f:1f).setDuration(110).start();v.setTranslationZ(foc?dp(5):0);if(foc&&homeMode)updateHero(work);});update();
         }
-        void update(){String p=work.poster();if(!p.equals(shownPoster)){shownPoster=p;poster(p,image);}
+        void update(){String p=work.poster();if(!p.equals(shownPoster)){shownPoster=p;image.setImageResource(R.drawable.logo);poster(p,image);}
             String latest=work.latest();small.setText(work.subtitle()+(latest.length()>=10?" · "+latest.substring(5,Math.min(16,latest.length())):""));
             box.setContentDescription(work.primary().title+"，"+work.subtitle());}
     }
     private void appendFilm(CatalogClient.Film f,String prefix){
         String key=prefix+Works.key(f);WorkCard item=cards.get(key);
-        if(item!=null){if(item.work.add(f)){item.update();item.box.setVisibility(prefix.equals("history:")||prefix.equals("favorite:")||passes(item.work)?View.VISIBLE:View.GONE);}return;}
-        WorkCard card=new WorkCard(new Works.Work(f));cards.put(key,card);grid.addView(card.box);card.box.setVisibility(prefix.equals("history:")||prefix.equals("favorite:")||passes(card.work)?View.VISIBLE:View.GONE);
+        if(item!=null){if(item.work.add(f)){item.update();if(heroWork==item.work)updateHero(item.work);item.box.setVisibility(prefix.equals("history:")||prefix.equals("favorite:")||passes(item.work)?View.VISIBLE:View.GONE);}return;}
+        String shelfKey=homeMode?TvShelves.key(f,prefix):"";
+        if(homeMode&&(shelfKey.isEmpty()||cards.size()>=240))return;
+        Rail rail=homeMode?railFor(shelfKey):null;if(rail!=null&&rail.items.getChildCount()>=40)return;
+        WorkCard card=new WorkCard(new Works.Work(f));cards.put(key,card);
+        if(rail!=null){rail.items.addView(card.box);if(rail.items.getChildCount()==1){Button nav=navigation.get(currentSection);if(nav!=null)card.box.setNextFocusLeftId(nav.getId());}}
+        else grid.addView(card.box);card.box.setVisibility(prefix.equals("history:")||prefix.equals("favorite:")||passes(card.work)?View.VISIBLE:View.GONE);
+        if(homeMode&&heroWork==null&&!prefix.equals("history:")&&card.box.getVisibility()==View.VISIBLE)updateHero(card.work);if(homeMode)refreshRailFocus();
     }
     private void openWork(Works.Work work){
         try{
@@ -621,7 +698,7 @@ public class MainActivity extends Activity {
         }catch(Exception e){status.setText("影片信息不可用："+shortError(e));}
     }
     private void poster(String url,ImageView view){
-        if(url.isEmpty())return;Bitmap cached=cache.get(url);if(cached!=null){view.setImageBitmap(cached);return;}
+        view.setTag(url);if(url.isEmpty())return;Bitmap cached=cache.get(url);if(cached!=null){view.setImageBitmap(cached);return;}
         int token=generation;
         images.execute(()->{
             if(dead||token!=generation)return;
@@ -630,7 +707,7 @@ public class MainActivity extends Activity {
                 BitmapFactory.decodeByteArray(data,0,data.length,o);if(o.outWidth<=0||o.outHeight<=0)return;
                 o.inSampleSize=1;while(o.outWidth/o.inSampleSize>480||o.outHeight/o.inSampleSize>720)o.inSampleSize*=2;
                 o.inJustDecodeBounds=false;Bitmap b=BitmapFactory.decodeByteArray(data,0,data.length,o);
-                if(b!=null){cache.put(url,b);runOnUiThread(()->{if(!stale(token))view.setImageBitmap(b);});}
+                if(b!=null){cache.put(url,b);runOnUiThread(()->{if(!stale(token)&&url.equals(view.getTag()))view.setImageBitmap(b);});}
             }catch(Exception ignored){}
         });
     }
