@@ -7,7 +7,7 @@ on:
       - '.github/workflows/lite-android.yml'
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: lite-${{ github.ref }}
   cancel-in-progress: false
@@ -23,6 +23,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Setup Android SDK command-line tools
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
       - name: Install Android SDK if needed
         shell: bash
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
@@ -38,8 +40,18 @@ jobs:
           name: home-theater-lite-preview
           path: dist/*
           if-no-files-found: error
+  publish:
+    if: github.ref == 'refs/heads/fongmi'
+    needs: television
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: home-theater-lite-preview
+          path: dist
       - name: Publish new preview release
-        if: github.ref == 'refs/heads/fongmi'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
