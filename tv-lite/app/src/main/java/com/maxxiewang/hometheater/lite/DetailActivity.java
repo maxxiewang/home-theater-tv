@@ -62,8 +62,8 @@ public class DetailActivity extends Activity {
         LinearLayout summary=horizontal();summary.setGravity(Gravity.TOP);summary.setBackground(background(0xff151c2a,0));
         LinearLayout copy=vertical();copy.setGravity(Gravity.CENTER_VERTICAL);copy.setPadding(dp(20),dp(9),dp(10),dp(9));
         CatalogClient.Film primary=work.primary();TextView category=text(primary.category.isEmpty()?"精选影视":primary.category,13);category.setTextColor(ACCENT);copy.addView(category);
-        title=text(primary.title,30);title.setTypeface(null,Typeface.BOLD);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(title);
-        info=text(HomePresentation.meta(work)+"\n正在获取简介和线路…",15);info.setTextColor(0xffc9c9d1);info.setMaxLines(5);info.setEllipsize(android.text.TextUtils.TruncateAt.END);info.setPadding(0,dp(6),dp(4),dp(6));copy.addView(info);
+        title=text(primary.title,26);title.setTypeface(null,Typeface.BOLD);title.setMaxLines(1);title.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(title);
+        info=text(HomePresentation.meta(work)+"\n正在获取简介和线路…",13);info.setTextColor(0xffc9c9d1);info.setMaxLines(3);info.setEllipsize(android.text.TextUtils.TruncateAt.END);info.setPadding(0,dp(6),dp(4),dp(6));copy.addView(info);
         LinearLayout actions=horizontal();playButton=button("▶ 播放",v->startFirst());playButton.setEnabled(false);actions.addView(playButton);
         resumeButton=button("继续观看",v->resume());resumeButton.setEnabled(resume!=null&&!resume.finished());actions.addView(resumeButton);
         favoriteButton=button(favorites.get(work.key)==null?"＋ 收藏":"已收藏",v->toggleFavorite());actions.addView(favoriteButton);copy.addView(actions);
@@ -72,10 +72,10 @@ public class DetailActivity extends Activity {
         summary.addView(copy,new LinearLayout.LayoutParams(0,-1,1.8f));
         FrameLayout art=new FrameLayout(this);poster=new ImageView(this);poster.setScaleType(ImageView.ScaleType.FIT_CENTER);art.addView(poster,new FrameLayout.LayoutParams(-1,-1));
         View gradient=new View(this);gradient.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xff151c2a,0x00151c2a}));art.addView(gradient,new FrameLayout.LayoutParams(dp(50),-1,Gravity.LEFT));summary.addView(art,new LinearLayout.LayoutParams(0,-1,0.85f));
-        content.addView(summary,new LinearLayout.LayoutParams(-1,dp(Math.max(240,Math.min(310,getResources().getConfiguration().screenHeightDp*0.58f)))));
-        TextView heading=text("播放线路",20);heading.setTypeface(null,Typeface.BOLD);heading.setPadding(dp(4),dp(17),0,dp(3));content.addView(heading);
+        content.addView(summary,new LinearLayout.LayoutParams(-1,dp(Math.max(178,Math.min(225,getResources().getConfiguration().screenHeightDp*0.43f)))));
+        TextView heading=text("播放线路",20);heading.setTypeface(null,Typeface.BOLD);heading.setPadding(dp(4),dp(9),0,dp(3));content.addView(heading);
         status=text("正在获取各来源的详情…",13);status.setTextColor(0xffa7a7b1);content.addView(status);
-        HorizontalScrollView lineScroll=new HorizontalScrollView(this);lineScroll.setHorizontalScrollBarEnabled(false);lineButtons=horizontal();lineScroll.addView(lineButtons);content.addView(lineScroll,new LinearLayout.LayoutParams(-1,dp(50)));
+        HorizontalScrollView lineScroll=new HorizontalScrollView(this);lineScroll.setHorizontalScrollBarEnabled(false);lineButtons=horizontal();lineScroll.addView(lineButtons);content.addView(lineScroll,new LinearLayout.LayoutParams(-1,dp(43)));
         lineLabel=text("选择一条线路",16);lineLabel.setPadding(dp(5),dp(8),0,dp(3));lineLabel.setTextColor(FG);content.addView(lineLabel);
         episodeGrid=new GridLayout(this);episodeGrid.setColumnCount(columns());content.addView(episodeGrid,new LinearLayout.LayoutParams(-1,-2));
         setContentView(root);back.requestFocus();
@@ -89,7 +89,7 @@ public class DetailActivity extends Activity {
     private Button button(String label,View.OnClickListener listener){
         Button b=new Button(this);b.setText(label);b.setTextSize(14);b.setAllCaps(false);b.setTextColor(FG);b.setFocusable(true);b.setFocusableInTouchMode(true);b.setPadding(dp(10),0,dp(10),0);
         StateListDrawable states=new StateListDrawable();states.addState(new int[]{android.R.attr.state_focused},background(0xff344158,0xfff2f5fa));states.addState(new int[]{android.R.attr.state_pressed},background(0xff344158,0xfff2f5fa));states.addState(new int[]{android.R.attr.state_selected},background(0xff273144,ACCENT));states.addState(new int[]{},background(0xff202631,0));b.setBackground(states);
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,dp(40));p.setMargins(dp(3),dp(3),dp(3),dp(3));b.setLayoutParams(p);b.setOnClickListener(listener);return b;
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,dp(35));p.setMargins(dp(3),dp(3),dp(3),dp(3));b.setLayoutParams(p);b.setOnClickListener(listener);return b;
     }
     private void loadPoster(String url){
         if(url.isEmpty())return;

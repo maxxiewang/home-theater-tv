@@ -1,0 +1,147 @@
+name: Xiaodi TV 0.9 branded APK and verification
+on:
+  push:
+    branches: [xiaodi-native-dev]
+    paths:
+      - '.github/workflows/package-xiaodi-09.yml'
+permissions:
+  contents: read
+jobs:
+  ui-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'emulator' 'platform-tools'
+      - name: Unit tests and build actual 0.9 APK
+        run: |
+          set -euo pipefail
+          gradle -p tv-lite :app:testDebugUnitTest :app:assembleDebug --no-daemon
+          APK=tv-lite/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$APK" > /tmp/badging.txt
+          grep -F "application-label:'小迪影视'" /tmp/badging.txt
+          grep -F "versionName='0.9.0'" /tmp/badging.txt
+          grep -F "leanback" /tmp/badging.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump resources "$APK" > /tmp/resources.txt
+          grep -F "drawable/brand_lockup" /tmp/resources.txt
+          grep -F "drawable/logo" /tmp/resources.txt
+          grep -F "drawable/banner" /tmp/resources.txt
+          unzip -p "$APK" assets/default-sources.json | cmp - tv-lite/app/src/main/assets/default-sources.json
+          mkdir -p dist
+          cp "$APK" dist/xiaodi-yingshi-0.9.0-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" > dist/signature.txt
+          cp /tmp/badging.txt dist/badging.txt
+          (cd dist && sha256sum xiaodi-yingshi-0.9.0-debug.apk > SHA256SUMS)
+      - name: Boot Android TV emulator
+        run: |
+          set -euo pipefail
+          mkdir -p ui-preview
+          sdkmanager --list > /tmp/sdk-list.txt
+          IMG=$(awk -F'|' '/system-images;android-(2[89]|3[0-5]);(android-tv|google-tv);x86(_64)?[ \t]*\|/ {gsub(/^[ \t]+|[ \t]+$/,"",$1); print $1}' /tmp/sdk-list.txt | sort -Vu | tail -1)
+          if [ -z "$IMG" ]; then IMG='system-images;android-30;google_apis;x86_64'; fi
+          printf '%s\n' "$IMG" | tee ui-preview/emulator-image.txt
+          sdkmanager "$IMG"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/xiaodi-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager list device > /tmp/avd-devices.txt
+          DEVICE=$(awk -F'"' '/id:.*tv_1080p/ {print $2; exit}' /tmp/avd-devices.txt)
+          if [ -n "$DEVICE" ]; then
+            avdmanager create avd --force --name xiaodi-tv --package "$IMG" --device "$DEVICE" --path "$ANDROID_AVD_HOME/xiaodi-tv.avd"
+          else
+            printf 'no\n' | avdmanager create avd --force --name xiaodi-tv --package "$IMG" --path "$ANDROID_AVD_HOME/xiaodi-tv.avd"
+          fi
+          ls -la "$ANDROID_AVD_HOME"
+          test -f "$ANDROID_AVD_HOME/xiaodi-tv.avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$ANDROID_AVD_HOME/xiaodi-tv.avd" "$(echo "$IMG" | cut -d';' -f2 | cut -d'-' -f2)" > "$ANDROID_AVD_HOME/xiaodi-tv.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | tee ui-preview/avds.txt
+          grep -Fx xiaodi-tv ui-preview/avds.txt
+          df -h
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          trap 'tail -150 ui-preview/emulator.log || true; adb devices || true' ERR
+          "$ANDROID_HOME/emulator/emulator" -avd xiaodi-tv -port 5554 -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -memory 2048 -cores 2 -verbose > ui-preview/emulator.log 2>&1 </dev/null &
+          EMU_PID=$!
+          adb start-server
+          for i in $(seq 1 100); do
+            kill -0 "$EMU_PID" || { echo "Emulator exited"; tail -150 ui-preview/emulator.log; exit 1; }
+            if [ "$(timeout 5 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]; then break; fi
+            sleep 3
+          done
+          test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell input keyevent 82
+          adb shell wm size 1280x720
+          adb shell wm density 213
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell settings put system system_locales zh-CN
+      - name: Screenshot and D-pad validation against local synthetic data
+        run: |
+          set -euo pipefail
+          python3 tv-lite/tests/preview_fixture.py > /tmp/fixture.log 2>&1 &
+          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8765/one > /tmp/fixture.json
+          adb install -r tv-lite/app/build/outputs/apk/debug/app-debug.apk
+          PKG=com.maxxiewang.hometheater.lite
+          adb shell run-as "$PKG" mkdir -p shared_prefs
+          python3 tv-lite/tests/preview_fixture.py preferences | adb shell "run-as $PKG sh -c 'cat > shared_prefs/MainActivity.xml'"
+          adb shell am start -n "$PKG/.MainActivity"
+          for i in $(seq 1 20); do
+            sleep 2
+            adb shell uiautomator dump /sdcard/ui.xml >/dev/null
+            adb pull /sdcard/ui.xml ui-preview/home.xml >/dev/null
+            adb exec-out screencap -p > ui-preview/home.png
+            if python3 tv-lite/tests/verify_preview.py ui-preview/home.xml home; then break; fi
+          done
+          python3 tv-lite/tests/verify_preview.py ui-preview/home.xml home
+          sleep 3
+          adb exec-out screencap -p > ui-preview/home.png
+          adb shell input keyevent 20
+          sleep 1
+          adb shell input keyevent 20
+          sleep 1
+          adb exec-out screencap -p > ui-preview/focus.png
+          adb shell uiautomator dump /sdcard/ui.xml >/dev/null
+          adb pull /sdcard/ui.xml ui-preview/focus.xml >/dev/null
+          adb shell input keyevent 23
+          sleep 3
+          adb shell uiautomator dump /sdcard/ui.xml >/dev/null
+          adb pull /sdcard/ui.xml ui-preview/detail.xml >/dev/null
+          adb exec-out screencap -p > ui-preview/detail.png
+          python3 tv-lite/tests/verify_preview.py ui-preview/detail.xml detail
+          adb shell am force-stop "$PKG"
+          adb shell run-as "$PKG" mkdir -p shared_prefs
+          python3 tv-lite/tests/preview_fixture.py history | adb shell "run-as $PKG sh -c 'cat > shared_prefs/watch_history.xml'"
+          adb shell am start -n "$PKG/.MainActivity"
+          sleep 8
+          adb shell uiautomator dump /sdcard/ui.xml >/dev/null
+          adb pull /sdcard/ui.xml ui-preview/history.xml >/dev/null
+          adb exec-out screencap -p > ui-preview/history.png
+          python3 tv-lite/tests/verify_preview.py ui-preview/history.xml history
+          adb logcat -d -s AndroidRuntime > ui-preview/android-runtime.txt
+          ! grep -F 'FATAL EXCEPTION' ui-preview/android-runtime.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xiaodi-ui-native-preview
+          path: ui-preview/
+          retention-days: 2
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: xiaodi-yingshi-0.9.0-test
+          path: dist/
+          retention-days: 2
+          if-no-files-found: error

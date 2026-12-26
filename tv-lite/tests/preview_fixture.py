@@ -52,11 +52,15 @@ class Handler(BaseHTTPRequestHandler):
             data=json.dumps(obj,ensure_ascii=False).encode();typ="application/json"
         else:self.send_error(404);return
         self.send_response(200);self.send_header("Content-Type",typ);self.send_header("Content-Length",str(len(data)));self.end_headers();self.wfile.write(data)
+def preset_json():
+    return json.dumps({"sites":[{"key":n,"name":"本地测试源 "+n,"api":BASE+"/"+n,"type":1,"searchable":1} for n in ("one","two")]},ensure_ascii=False)
 def preset():
-    print(json.dumps({"sites":[{"key":n,"name":"本地测试源 "+n,"api":BASE+"/"+n,"type":1,"searchable":1} for n in ("one","two")]},ensure_ascii=False))
+    print(preset_json())
+def preferences():
+    print('<?xml version="1.0" encoding="utf-8"?><map><string name="local_json">'+html.escape(preset_json())+'</string><boolean name="online_suggest" value="false"/></map>')
 def history():
     f=DATA[8];key=f["vod_name"]+"|2026|series";entry={"key":key,"site":"one","fingerprint":hashlib.sha256((BASE+"/one").encode()).hexdigest(),"id":f["vod_id"],"title":f["vod_name"],"year":"2026","pic":f["vod_pic"],"category":f["type_name"],"episode":"第2集","position":1020000,"duration":2760000}
     print('<?xml version="1.0" encoding="utf-8"?><map><string name="entries">'+html.escape(json.dumps([entry],ensure_ascii=False))+'</string></map>')
 if __name__=="__main__":
-    if len(sys.argv)>1:{"preset":preset,"history":history}[sys.argv[1]]()
+    if len(sys.argv)>1:{"preset":preset,"history":history,"preferences":preferences}[sys.argv[1]]()
     else:ThreadingHTTPServer(("127.0.0.1",8765),Handler).serve_forever()

@@ -109,9 +109,7 @@ public class MainActivity extends Activity {
         LinearLayout root=vertical();root.setGravity(Gravity.TOP);root.setBackgroundColor(BG);
         root.setPadding(dp(24),dp(12),dp(20),dp(5));root.setClipChildren(false);root.setClipToPadding(false);
         sidebar=horizontal();sidebar.setGravity(Gravity.CENTER_VERTICAL);sidebar.setClipChildren(false);
-        TextView brand=text("小迪影视",22);brand.setTextColor(FG);brand.setTypeface(null,Typeface.BOLD);
-        brand.setPadding(0,0,dp(15),0);sidebar.addView(brand,new LinearLayout.LayoutParams(-2,dp(42)));
-        brand.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView brand=new ImageView(this);brand.setImageResource(R.drawable.brand_lockup);brand.setScaleType(ImageView.ScaleType.FIT_CENTER);brand.setContentDescription("小迪影视");brand.setPadding(0,0,dp(13),0);sidebar.addView(brand,new LinearLayout.LayoutParams(dp(135),dp(42)));
         homeButton=nav("首页",()->loadHome(false));
         nav("电影",()->loadHome(false,"电影"));nav("剧集",()->loadHome(false,"剧集"));nav("综艺",()->loadHome(false,"综艺"));
         View spacer=new View(this);sidebar.addView(spacer,new LinearLayout.LayoutParams(0,1,1));
@@ -216,9 +214,9 @@ public class MainActivity extends Activity {
     }
     private FrameLayout buildHero(){
         FrameLayout frame=new FrameLayout(this);frame.setBackground(shape(0xff151c2a,0));frame.setClipToOutline(true);
-        heroBackdrop=new ImageView(this);heroBackdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);heroBackdrop.setAlpha(0.30f);
+        heroBackdrop=new ImageView(this);heroBackdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);heroBackdrop.setAlpha(0.50f);
         frame.addView(heroBackdrop,new FrameLayout.LayoutParams(-1,-1));
-        View fade=new View(this);fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{BG,0xf018202e,0x50141b28}));
+        View fade=new View(this);fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{BG,0xe818202e,0x48141b28}));
         frame.addView(fade,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout scene=horizontal();scene.setGravity(Gravity.CENTER_VERTICAL);scene.setPadding(dp(16),dp(9),dp(18),dp(9));frame.addView(scene,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout copy=vertical();copy.setGravity(Gravity.CENTER_VERTICAL);copy.setPadding(0,0,dp(14),0);scene.addView(copy,new LinearLayout.LayoutParams(0,-1,1));
