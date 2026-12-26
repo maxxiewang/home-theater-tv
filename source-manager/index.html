@@ -7,7 +7,7 @@
 <section><h2>片源列表</h2><p class="small">由上向下排列。可启用、禁用或移动源；与 FongMi 自选默认源设置相互独立。</p><table><thead><tr><th>名称 / 类型</th><th>服务地址</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table>
 <h2>开放点播源</h2><p>开放经典电影：8 部经 Wikimedia Commons 目录标记为公版的历史影片（提供视频地址及权利档案页）。不等于商业电影库。</p><label><input type="checkbox" id="commonsEnabled" style="width:auto"> 启用开放经典电影</label><p>开放档案馆公版标记默片（数量随目录变化，非最新商业影视；标记由上传者提供，需核对版本权利）。启用时仅查询档案馆目录，电视直接请求视频，不经 NAS 转发。</p><label><input type="checkbox" id="archiveEnabled" style="width:auto"> 启用开放档案馆</label><h2>添加 HTTP 接口</h2><div class="row"><input id="key" placeholder="唯一标识，如 library2" aria-label="唯一标识"><input id="name" placeholder="源名称" aria-label="源名称"><select id="kind" aria-label="源类型"><option value="1">JSON（1）</option><option value="0">XML（0）</option><option value="4">HTTP 扩展（4）</option></select></div><label>接口 URL<input id="api" placeholder="https://..."></label><button id="add">添加源</button>
 <p class="small">这里不抓取外站或执行第三方脚本。请仅使用你有权访问和播放的媒体接口。</p></section>
-<section><h2>导入现有配置</h2><p>粘贴一个完整的 TVBox/CatVod JSON（其中的 sites 应使用完整 URL），也可粘贴 sites 数组。导入将替换编辑区，未保存前不会改变电视配置。<span id="allow"></span></p><textarea id="import" spellcheck="false" aria-label="配置 JSON"></textarea><div class="row"><button id="importBtn">载入完整 JSON</button><button id="importCompatible">合并兼容点播源</button><button id="exportBtn">显示当前 JSON</button><button id="save" class="primary">保存并发布</button><button id="reload">丢弃编辑并刷新</button></div><p id="status" role="status"></p></section>
+<section><h2>导入现有配置</h2><p>粘贴一个完整的 TVBox/CatVod JSON（其中的 sites 应使用完整 URL），也可粘贴 sites 数组。导入将替换编辑区，未保存前不会改变电视配置。<span id="allow"></span></p><label>已有授权配置地址（HTTPS，只读取 JSON）</label><div class="row"><input id="subscriptionUrl" placeholder="https://.../config.json" aria-label="配置订阅地址"><button id="loadSubscription">读取配置</button></div><p class="small">浏览器直接读取，不经 NAS 转发，不加载爬虫或播放视频。远端必须允许浏览器跨域读取；否则下载 JSON 文件或手动复制。</p><label>从本地 JSON 文件导入<input id="jsonFile" type="file" accept=".json,application/json,text/plain"></label><textarea id="import" spellcheck="false" aria-label="配置 JSON"></textarea><div class="row"><button id="importBtn">载入完整 JSON</button><button id="importCompatible">合并兼容点播源</button><button id="exportBtn">显示当前 JSON</button><button id="save" class="primary">保存并发布</button><button id="reload">丢弃编辑并刷新</button></div><p id="status" role="status"></p></section>
 <section><h2>推荐首页与 TMDB 热榜</h2><p>电视默认显示各已启用来源的首页影片。配置 <code>TMDB_READ_TOKEN</code>（NAS Compose 的 environment）可额外启用当日电影/剧集热榜，点击后搜索授权片源，不提供电影视频本身。</p><p id="tmdbState"></p><p class="small">申请：https://www.themoviedb.org/settings/api 。This product uses the TMDB API but is not endorsed or certified by TMDB.</p></section><section><h2>本地媒体库</h2><p>自动读取只读挂载的媒体目录（支持 MP4、MKV 等）。将文件按电影、电视剧等文件夹整理；同名 JPG/PNG 或目录内 poster.jpg 可显示海报。无需登记每个本地文件，电视端搜索、分类和直接播放均通过本服务 API。</p></section>
 </main><script>
 "use strict";
@@ -17,7 +17,7 @@ function changed(){dirty=true;render();report('尚未保存。')}
 function button(label,action,disabled=false){const b=document.createElement('button');b.textContent=label;b.onclick=action;b.disabled=disabled;return b}
 function render(){
  if(!state)return;const rows=$('rows');rows.replaceChildren();
- const sites=state.config.sites;$('archiveEnabled').checked=!!state.config.archive_enabled;$('commonsEnabled').checked=state.config.commons_enabled!==false;$('tmdbState').textContent=state.tmdb_configured?'TMDB 已配置（实际接口需电视请求核验）':'TMDB 未配置（不影响普通推荐首页）';
+ const sites=state.config.sites;$('archiveEnabled').checked=!!state.config.archive_enabled;$('commonsEnabled').checked=!!state.config.commons_enabled;$('tmdbState').textContent=state.tmdb_configured?'TMDB 已配置（实际接口需电视请求核验）':'TMDB 未配置（不影响普通推荐首页）';
  sites.forEach((s,i)=>{
   const tr=document.createElement('tr');const off=state.disabled.includes(s.key);if(off)tr.className='off';
   const label=document.createElement('td');label.textContent=s.name+' · '+s.type+' · '+s.key;
@@ -40,6 +40,29 @@ state.config.sites.push({key,name,api,type:Number($('kind').value),searchable:1,
 $('importBtn').onclick=()=>{try{const obj=JSON.parse($('import').value);const config=Array.isArray(obj)?{...state.config,sites:obj}:obj;if(!config||!Array.isArray(config.sites)||config.sites.some(s=>!s||typeof s!=='object'))throw Error('缺少有效 sites 数组');state.config=config;state.disabled=[];changed()}catch(e){report(e.message,true)}};
 $('commonsEnabled').onchange=()=>{if(state){state.config.commons_enabled=$('commonsEnabled').checked;changed()}};
 $('archiveEnabled').onchange=()=>{if(state){state.config.archive_enabled=$('archiveEnabled').checked;changed()}};
+async function readLimited(res){
+ const MAX=2*1024*1024;if(!res.ok)throw Error('HTTP '+res.status);
+ if(Number(res.headers.get('Content-Length'))>MAX)throw Error('配置超过 2MB');
+ if(!res.body||!res.body.getReader){const str=await res.text();if(str.length>MAX)throw Error('配置过大');return str}
+ const reader=res.body.getReader();const chunks=[];let size=0;
+ try{for(;;){const item=await reader.read();if(item.done)break;size+=item.value.byteLength;if(size>MAX)throw Error('配置超过 2MB');chunks.push(item.value)}}catch(e){await reader.cancel();throw e}
+ const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.byteLength}
+ return new TextDecoder('utf-8').decode(bytes);
+}
+function stageJson(raw){
+ const clean=raw.replace(/^\uFEFF/,'').trim();const data=JSON.parse(clean);
+ if(!Array.isArray(data)&&(!data||!Array.isArray(data.sites)))throw Error('请选择含 sites 的具体配置 JSON，而非多仓列表');
+ $('import').value=JSON.stringify(data,null,2);report('配置已读取，尚未保存。点击「合并兼容点播源」预览过滤后的接口。');
+}
+$('loadSubscription').onclick=async()=>{
+ const b=$('loadSubscription');b.disabled=true;const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),15000);
+ try{const url=new URL($('subscriptionUrl').value.trim());if(url.protocol!=='https:'||url.username||url.password||url.hash)throw Error('请使用不含登录凭据的 HTTPS 配置地址');
+  const res=await fetch(url.href,{mode:'cors',credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:controller.signal});
+  stageJson(await readLimited(res));
+ }catch(e){report('读取配置失败：'+e.message+'。如果远端不允许跨域读取，请下载 JSON 后选择文件或粘贴内容。',true)}
+ finally{clearTimeout(timer);b.disabled=false}
+};
+$('jsonFile').onchange=async()=>{try{const f=$('jsonFile').files[0];if(!f)return;if(f.size>2*1024*1024)throw Error('配置超过 2MB');stageJson(await f.text())}catch(e){report(e.message,true)}finally{$('jsonFile').value=''}};
 $('importCompatible').onclick=()=>{try{
  const obj=JSON.parse($('import').value),incoming=Array.isArray(obj)?obj:obj.sites;
  if(!Array.isArray(incoming))throw Error('缺少 sites 数组；请打开具体子仓配置再复制内容');

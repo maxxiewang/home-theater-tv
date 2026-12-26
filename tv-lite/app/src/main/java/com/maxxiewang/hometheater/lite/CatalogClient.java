@@ -34,12 +34,12 @@ final class CatalogClient {
         Category(String id,String name){this.id=id;this.name=name;}
     }
     static final class Film {
-        final Site site; final String id,title,pic,remarks,description,playFrom,playUrl,originalTitle;
+        final Site site; final String id,title,pic,remarks,description,playFrom,playUrl,originalTitle,updated,category;
         Film(Site s,JSONObject o) {
             site=s;id=o.optString("vod_id");title=o.optString("vod_name","未命名");
             pic=resolve(s.api,o.optString("vod_pic"));
             remarks=o.optString("vod_remarks");description=o.optString("vod_content");
-            playFrom=o.optString("vod_play_from");playUrl=o.optString("vod_play_url");originalTitle=o.optString("original_title");
+            playFrom=o.optString("vod_play_from");playUrl=o.optString("vod_play_url");originalTitle=o.optString("original_title");updated=o.optString("vod_time");category=o.optString("type_name");
         }
     }
     static final class Episode {
@@ -130,7 +130,7 @@ final class CatalogClient {
             for(Element video:children(list,"video")){
                 JSONObject item=new JSONObject();
                 String[][] fields={{"id","vod_id"},{"name","vod_name"},{"pic","vod_pic"},{"note","vod_remarks"},
-                   {"des","vod_content"},{"tid","type_id"},{"type","type_name"}};
+                   {"des","vod_content"},{"tid","type_id"},{"type","type_name"},{"last","vod_time"}};
                 for(String[] field:fields){Element v=child(video,field[0]);if(v!=null)item.put(field[1],v.getTextContent());}
                 Element dl=child(video,"dl");
                 if(dl!=null){
@@ -176,7 +176,7 @@ final class CatalogClient {
         Map<String,String> params=new LinkedHashMap<>();
         if(!keyword.isEmpty()){params.put("wd",keyword);params.put("quick","false");params.put("pg",Integer.toString(page));}
         else if(!category.isEmpty()){params.put("ac",s.type==0?"videolist":"detail");params.put("t",category);params.put("pg",Integer.toString(page));}
-        else if(s.type==4){params.put("filter","true");}
+        else if(s.type==4){params.put("filter","true");}else{params.put("ac","list");params.put("pg",Integer.toString(page));}
         JSONObject data=get(s.api,params);
         if(data.optJSONArray("list")==null && data.optJSONArray("class")==null)
             throw new IOException("接口没有有效影视目录");
@@ -194,11 +194,66 @@ final class CatalogClient {
         }
         return result;
     }
-    static Page sourceHome(Site s) throws Exception {
-        Page result=page(s,"","",1);
-        if(result.films.isEmpty()&&!result.categories.isEmpty())
-            result=page(s,result.categories.get(0).id,"",1);
+    static Page sourceHome(Site s) throws Exception {return sourceHome(s,"");}
+    // Many MacCMS parent categories (e.g. 综艺) are empty. Prefer the actual
+    // mainland subcategory, then try a bounded number of category fallbacks.
+    static int genreRank(String name,String genre){
+        if(name==null)return 0;
+        String n=name.trim().toLowerCase(java.util.Locale.ROOT);
+        for(String banned:new String[]{"伦理","情色","成人","福利","写真","三级片","adult","erotic"})
+            if(n.contains(banned))return 0;
+        if(genre.equals("综艺")){
+            if(n.contains("综艺")&&(n.contains("大陆")||n.contains("内地")||n.contains("国产")))return 100;
+            if(n.equals("综艺")||n.equals("综艺片")||n.equals("variety"))return 90;
+            if(n.contains("综艺"))return 70;
+        }else if(genre.equals("剧集")){
+            if((n.contains("剧")||n.contains("电视"))&&(n.contains("大陆")||n.contains("内地")||n.contains("国产")))return 100;
+            if(n.equals("剧集")||n.equals("电视剧")||n.equals("tv"))return 90;
+            if(n.contains("剧")&&!n.contains("剧情片")&&!n.contains("短剧")&&!n.contains("喜剧片"))return 70;
+        }else if(genre.equals("电影")){
+            if(n.equals("电影")||n.equals("movie")||n.equals("movies"))return 100;
+            if(n.contains("电影"))return 90;
+            if(n.matches(".*(剧情片|喜剧片|动作片|科幻片|爱情片|悬疑片|恐怖片|战争片|犯罪片|冒险片|动画电影).*"))return 75;
+        }
+        return 0;
+    }
+    static List<Category> genreCategories(List<Category> categories,String genre){
+        List<Category> result=new ArrayList<>();
+        for(Category c:categories)if(genreRank(c.name,genre)>0)result.add(c);
+        result.sort((a,b)->Integer.compare(genreRank(b.name,genre),genreRank(a.name,genre)));
         return result;
+    }
+    static Page sourceHome(Site s,String genre) throws Exception {
+        Page result=page(s,"","",1);
+        if(genre.isEmpty()){
+            if(result.films.isEmpty()&&!result.categories.isEmpty())result=page(s,result.categories.get(0).id,"",1);
+            return result;
+        }
+        List<Category> candidates=genreCategories(result.categories,genre);
+        if(!candidates.isEmpty()){
+            Exception failure=null;Page empty=null;
+            for(int i=0;i<Math.min(3,candidates.size());i++)try{
+                Page p=page(s,candidates.get(i).id,"",1);
+                if(!p.films.isEmpty())return newest(p);
+                empty=p;
+            }catch(Exception e){failure=e;}
+            if(empty!=null)return empty;
+            if(failure!=null)throw failure;
+        }
+        List<Film> matches=new ArrayList<>();
+        for(Film f:result.films)if(genreRank(f.category,genre)>0)matches.add(f);
+        return newest(new Page(result.categories,matches,1,1));
+    }
+    static Page newest(Page page){
+        List<Film> rows=new ArrayList<>(page.films);
+        // ISO-like timestamps sort chronologically; absent timestamps keep provider order.
+        rows.sort((a,b)->{
+            boolean va=a.updated.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}.*"),vb=b.updated.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}.*");
+            if(va&&vb)return b.updated.compareTo(a.updated);
+            if(va!=vb)return va?-1:1;
+            return 0;
+        });
+        return new Page(page.categories,rows,page.page,page.pageCount);
     }
     static final class Trending {
         final List<Film> films; final boolean stale;

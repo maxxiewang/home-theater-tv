@@ -49,4 +49,16 @@ public class CatalogClientTest {
         CatalogClient.Config cfg=CatalogClient.parseConfig(new JSONObject("{\"sites\":[{\"key\":\"a\",\"type\":4,\"api\":\"https://example.test/vod\"}],\"recommendations_url\":\"https://example.test/recommendations\"}"));
         assertEquals("https://example.test/recommendations",cfg.recommendations);
     }
+    @Test public void prefersMainlandVarietyLeafCategory(){
+        List<CatalogClient.Category> input=java.util.Arrays.asList(
+          new CatalogClient.Category("1","综艺"),new CatalogClient.Category("2","港台综艺"),new CatalogClient.Category("3","大陆综艺"),new CatalogClient.Category("4","成人综艺"));
+        List<CatalogClient.Category> result=CatalogClient.genreCategories(input,"综艺");
+        assertEquals(3,result.size());assertEquals("3",result.get(0).id);assertEquals("1",result.get(1).id);
+    }
+    @Test public void latestUpdateSortDoesNotInventDates() throws Exception {
+        CatalogClient.Site site=new CatalogClient.Site("a","A","https://example.test/vod",1,true);
+        CatalogClient.Page page=CatalogClient.parsePage(site,new JSONObject("{\"list\":[{\"vod_id\":\"1\",\"vod_time\":\"2026-12-24 11:00:00\"},{\"vod_id\":\"2\",\"vod_time\":\"2026-12-26 14:00:00\"},{\"vod_id\":\"3\"}]}"),1);
+        assertEquals("2",CatalogClient.newest(page).films.get(0).id);
+        assertEquals("3",CatalogClient.newest(page).films.get(2).id);
+    }
 }

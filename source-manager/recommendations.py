@@ -13,7 +13,7 @@ opener=urllib.request.build_opener(NoRedirect())
 class Recommendations:
     def __init__(self,token=""):
         self.token=token.strip()
-        self.lock=threading.RLock()
+        self.locks={kind:threading.RLock() for kind in ("movie","tv")}
         self.cache={}
     @property
     def enabled(self):return bool(self.token)
@@ -28,7 +28,7 @@ class Recommendations:
     def get(self,kind):
         if not self.enabled:raise ValueError("TMDB_READ_TOKEN not configured")
         if kind not in ("movie","tv"):raise ValueError("Invalid category")
-        with self.lock:
+        with self.locks[kind]:
             old=self.cache.get(kind)
             if old and time.monotonic()-old[0]<900:return {"list":old[1],"stale":False,"attribution":NOTICE}
             try:

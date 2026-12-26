@@ -82,7 +82,7 @@ def validate(document, allow_scripts=False):
             lives[i] = {k: v for k,v in live.items() if k in {"name","url","epg","logo"}}
     # Preserve only supported top-level fields; no notices/remote appearance or proxy controls by default.
     keys = ("sites", "lives") + (forbidden + ("flags",) if allow_scripts else ())
-    return {k: config[k] for k in keys if k in config} | {"sites": sites, "archive_enabled": config.get("archive_enabled") is True, "commons_enabled": config.get("commons_enabled") is not False}
+    return {k: config[k] for k in keys if k in config} | {"sites": sites, "archive_enabled": config.get("archive_enabled") is True, "commons_enabled": config.get("commons_enabled") is True}
 
 
 class State:
@@ -222,7 +222,7 @@ def playback_config(state, base, recommendations=False):
     if src.pop("archive_enabled", False):
         active.append({"key":archive_catalog.KEY,"name":"开放档案馆（公版标记）","type":4,
                        "api":f"{base}/archive","searchable":1,"quickSearch":1,"filterable":0})
-    if src.pop("commons_enabled", True):
+    if src.pop("commons_enabled", False):
         active.append({"key":commons_catalog.KEY,"name":"开放经典电影","type":4,
                        "api":f"{base}/commons","searchable":1,"quickSearch":1,"filterable":0})
     result={**src,"sites":active+[local]}
@@ -296,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path.path == "/":
                 return self._send(Path(__file__).with_name("index.html").read_bytes(), content_type="text/html; charset=utf-8",
-                                  headers={"Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                                  headers={"Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' https:; img-src 'self'; frame-ancestors 'none'; base-uri 'none'"})
             doc = self.server.state.get()
             doc["config_url"] = f"{self.base()}/{doc['token']}/config.json"
             doc["allow_scripts"] = self.server.state.allow_scripts
@@ -310,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
         base = f"{self.base()}/{state['token']}"
         if parts[1:] == ["config.json"]:
             return self.json(playback_config(state, base, self.server.recommendations.enabled))
-        if parts[1:] == ["commons"] and state["config"].get("commons_enabled", True):
+        if parts[1:] == ["commons"] and state["config"].get("commons_enabled", False):
             return self.json(commons_catalog.query(parse_qs(path.query)))
         if parts[1:] == ["recommendations"] and self.server.recommendations.enabled:
             kind = parse_qs(path.query).get("kind",["movie"])[0]

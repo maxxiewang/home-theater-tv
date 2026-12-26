@@ -79,13 +79,13 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.request("/api/state",True,body,{"Origin":"https://other.example"})[0],403)
         self.assertEqual(self.request("/api/state",True,body,{"Origin":self.base})[0],200)
         config_tv=self.get_json(self.tv+"/config.json")
-        self.assertEqual([x["key"] for x in config_tv["sites"]],["b","commons-classics","home-library"])
+        self.assertEqual([x["key"] for x in config_tv["sites"]],["b","home-library"])
         self.assertNotIn("notice",config_tv)
         self.assertEqual(self.request("/api/state",True,body)[0],409)
         body.update(revision=1,disabled=[])
         body["config"]["sites"].reverse()
         self.assertEqual(self.request("/api/state",True,body)[0],200)
-        self.assertEqual([x["key"] for x in self.get_json(self.tv+"/config.json")["sites"]],["b","a","commons-classics","home-library"])
+        self.assertEqual([x["key"] for x in self.get_json(self.tv+"/config.json")["sites"]],["b","a","home-library"])
         saved=State(self.root/"data").get()
         self.assertEqual(saved["revision"],2)
         self.assertEqual(saved["token"],self.token)
@@ -120,7 +120,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.request(self.tv+"/archive")[0],404)
         fixture={"metadata":{"mediatype":"movies","collection":["silent_films"],"licenseurl":"https://creativecommons.org/publicdomain/mark/1.0/","title":"测试影片"},"files":[{"name":"sample.mp4"},{"name":"private.mp4","private":"true"},{"name":"../secret.mp4"}]}
         self.assertEqual(self.request("/api/state",True,{"revision":0,"config":{"sites":[],"archive_enabled":True}})[0],200)
-        self.assertEqual([x["key"] for x in self.get_json(self.tv+"/config.json")["sites"]],["public-archive","commons-classics","home-library"])
+        self.assertEqual([x["key"] for x in self.get_json(self.tv+"/config.json")["sites"]],["public-archive","home-library"])
         def response(path):
             if path.startswith("/advancedsearch.php?"):
                 self.assertIn("licenseurl",path)
@@ -137,6 +137,8 @@ class Integration(unittest.TestCase):
         self.assertEqual(State(self.root/"data").get()["config"]["archive_enabled"],True)
 
     def test_commons_catalog_search_and_links(self):
+        self.assertEqual(self.request(self.tv+"/commons")[0],404)
+        self.assertEqual(self.request("/api/state",True,{"revision":0,"config":{"sites":[],"commons_enabled":True}})[0],200)
         config=self.get_json(self.tv+"/config.json")
         self.assertIn("commons-classics",[s["key"] for s in config["sites"]])
         listing=self.get_json(self.tv+"/commons?wd=%E5%B0%8F%E7%8C%AB")
@@ -146,7 +148,7 @@ class Integration(unittest.TestCase):
         self.assertIn("commons.wikimedia.org",detail["vod_content"])
         play=self.get_json(self.tv+"/commons?play="+key)
         self.assertTrue(play["url"].startswith("https://upload.wikimedia.org/"))
-        self.assertEqual(self.request("/api/state",True,{"revision":0,"config":{"sites":[],"commons_enabled":False}})[0],200)
+        self.assertEqual(self.request("/api/state",True,{"revision":1,"config":{"sites":[],"commons_enabled":False}})[0],200)
         self.assertEqual(self.request(self.tv+"/commons")[0],404)
     def test_tmdb_metadata_only_and_no_key_disclosure(self):
         self.assertEqual(self.request(self.tv+"/recommendations")[0],404)

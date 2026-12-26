@@ -52,8 +52,19 @@ python3 smoke_checks.py
 
 - 默认进入「推荐首页」，并发读取最多 24 个来源首页（无首页条目时尝试首个分类），每个来源一行、逐步呈现。它是来源推荐，不是假装得到全网热门排名。每个来源的目录访问结果在「片源状态」中列出（成功/错误/超时、耗时及条数）；这不是媒体播放实测。
 - 「搜索范围」可以选择所有可搜索源或某一个来源。点击影片照常进入线路/剧集；TMDB 元数据卡片则明确显示“查找片源”，支持按中文译名或原名跨源搜索。
-- 默认提供「开放经典电影」8 部 Wikimedia Commons 公版标记的历史电影，保留档案页，数据取自官方 API video metadata（仅核验目录、权利标签及链接，不上传或下载视频内容）。后台可关闭。另有可选 Internet Archive 公版标记默片。授权标签不能替代对具体版本的权利确认；经典影片库并非最新商业电影。
+- 可选「开放经典电影」8 部 Wikimedia Commons 公版标记的历史电影，保留档案页，数据取自官方 API video metadata（仅核验目录、权利标签及链接，不上传或下载视频内容）。后台可关闭。另有可选 Internet Archive 公版标记默片。授权标签不能替代对具体版本的权利确认；经典影片库并非最新商业电影。
 - 可选 TMDB 热榜：在 NAS Compose 的 source-manager → environment 中添加 `TMDB_READ_TOKEN: "你的 API Read Access Token"`，申请入口 https://www.themoviedb.org/settings/api 。重建容器后，TV 刷新源。服务端请求每日 trending/movie 和 trending/tv，zh-CN，15 分钟缓存（故障时可标记缓存）；不向 TV 返回 token。TMDB 只有元数据与海报，没有电影流，用户必须通过自己的授权片源查找。
 - TMDB 指南 https://developer.themoviedb.org/reference/trending-movies 与 https://developer.themoviedb.org/reference/trending-tv 。本项目未使用付费 API，TMDB 热榜需用户免费申请自己的 token（个人非商业用途，须遵循 TMDB 条款）。This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 完整商业片库与可持续网络源由用户授权的接口决定；未验证的第三方 JAR/JS 不会在 NAS 执行。
+
+
+### 从已有网络点播配置导入
+
+后台「导入现有配置」支持粘贴 JSON、选择本地配置文件，或在浏览器中直接读取一个获授权的 HTTPS 配置地址。只读取至多 2 MB JSON，不发送 NAS 登录凭据、不跟随重定向、不执行脚本、不由 NAS 代请求任意 URL。读取后手动点击「合并兼容点播源」，查看跳过项，再保存。若跨域受限，下载 JSON 后导入。客户端可以查询这些兼容源中提供的当日综艺、电视剧等频道，实际内容和播放权利取决于源提供者。
+
+## 0.4 最新电影、剧集、综艺
+
+新增电视首页「精选 / 电影 / 剧集 / 综艺」导航，独立请求各来源的对应分类。兼容常见 MacCMS 目录结构，优先实际子类（例如“大陆综艺”，而不是经常没有影片的父类“综艺”），最多尝试三个合适子类；保留各来源独立结果、按其提供的更新时间排序，未提供时间不伪造。每源显示首页首行，用户也可进入片源详情或全源搜索。未配置 TMDB 时仍可使用各实际接口的最新更新目录。经典电影默认关闭（现有明确启用的不取消）。
+
+网络片源配置与 APK 分离；NAS 管理员从有权使用的 HTTPS JSON 配置或本地文件导入，启用对应 type 0/1/4 来源，不需要重新打包。不存在仅凭目录返回就认定正片可播放的保证，也未将未经验证授权的社区站点设为内置来源。
