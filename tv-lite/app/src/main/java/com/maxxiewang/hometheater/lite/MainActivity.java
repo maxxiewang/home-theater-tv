@@ -33,6 +33,7 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
@@ -502,6 +503,7 @@ public class MainActivity extends Activity {
             final int n=items,d=done,f=failed;
             runOnUiThread(()->{if(!stale(token)){
                 if(!realTrending)for(CatalogClient.Site site:snapshot)if(!sourceHealth.containsKey(site.key))sourceHealth.put(site.key,"未在45秒内响应");
+                if(realTrending&&n==0&&!sites.isEmpty()){Toast.makeText(this,"TMDB 热榜暂不可用，改为显示来源推荐",Toast.LENGTH_LONG).show();loadHome(false,genre);return;}
                 if(!realTrending)sortUnified("",true,trendingOnly);
                 status.setText(homeLabel+" · "+workCount()+" 部 / "+n+" 条 · "+(d-f)+"/"+total+" 目录成功"+(f>0?" · "+f+" 失败":"")+(d<total?" · "+(total-d)+" 超时":"")+(n==0?" · 暂无可展示内容":"")+(realTrending?" · 热榜仅用于检索":sites.size()>snapshot.size()?" · 首页最多展示24个源":"")+(recommendations.isEmpty()&&!direct.enabled()&&genre.isEmpty()?" · 可配置 TMDB 热榜":""));
             }});
