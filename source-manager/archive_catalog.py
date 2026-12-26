@@ -31,7 +31,7 @@ def _cached(path, bucket):
     with slots:
         req = urllib.request.Request("https://archive.org" + path,
             headers={"User-Agent": "HomeTheater/0.2 (metadata only)", "Accept": "application/json"})
-        with opener.open(req, timeout=7) as response:
+        with opener.open(req, timeout=10) as response:
             data = response.read(MAX_JSON + 1)
         if len(data) > MAX_JSON:
             raise ValueError("Archive response too large")

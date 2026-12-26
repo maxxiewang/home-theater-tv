@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 WORKDIR /app
-COPY server.py archive_catalog.py index.html ./
+COPY server.py archive_catalog.py commons_catalog.py commons_films.json recommendations.py index.html ./
 RUN mkdir -p /data /media && chown 1000:1000 /data
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PORT=8080
 USER 1000:1000

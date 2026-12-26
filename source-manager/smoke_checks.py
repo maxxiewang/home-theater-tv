@@ -79,13 +79,13 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.request("/api/state",True,body,{"Origin":"https://other.example"})[0],403)
         self.assertEqual(self.request("/api/state",True,body,{"Origin":self.base})[0],200)
         config_tv=self.get_json(self.tv+"/config.json")
-        self.assertEqual([x["key"] for x in config_tv["sites"]],["b","home-library"])
+        self.assertEqual([x["key"] for x in config_tv["sites"]],["b","commons-classics","home-library"])
         self.assertNotIn("notice",config_tv)
         self.assertEqual(self.request("/api/state",True,body)[0],409)
         body.update(revision=1,disabled=[])
         body["config"]["sites"].reverse()
         self.assertEqual(self.request("/api/state",True,body)[0],200)
-        self.assertEqual([x["key"] for x in self.get_json(self.tv+"/config.json")["sites"]],["b","a","home-library"])
+        self.assertEqual([x["key"] for x in self.get_json(self.tv+"/config.json")["sites"]],["b","a","commons-classics","home-library"])
         saved=State(self.root/"data").get()
         self.assertEqual(saved["revision"],2)
         self.assertEqual(saved["token"],self.token)
@@ -120,7 +120,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.request(self.tv+"/archive")[0],404)
         fixture={"metadata":{"mediatype":"movies","collection":["silent_films"],"licenseurl":"https://creativecommons.org/publicdomain/mark/1.0/","title":"测试影片"},"files":[{"name":"sample.mp4"},{"name":"private.mp4","private":"true"},{"name":"../secret.mp4"}]}
         self.assertEqual(self.request("/api/state",True,{"revision":0,"config":{"sites":[],"archive_enabled":True}})[0],200)
-        self.assertEqual([x["key"] for x in self.get_json(self.tv+"/config.json")["sites"]],["public-archive","home-library"])
+        self.assertEqual([x["key"] for x in self.get_json(self.tv+"/config.json")["sites"]],["public-archive","commons-classics","home-library"])
         def response(path):
             if path.startswith("/advancedsearch.php?"):
                 self.assertIn("licenseurl",path)
@@ -135,6 +135,33 @@ class Integration(unittest.TestCase):
             self.assertEqual(self.get_json(self.tv+"/archive?ids=testmovie"),{"list":[]})
             self.assertEqual(self.get_json(self.tv+"/archive?play=testmovie%7Csample.mp4")["url"],"")
         self.assertEqual(State(self.root/"data").get()["config"]["archive_enabled"],True)
+
+    def test_commons_catalog_search_and_links(self):
+        config=self.get_json(self.tv+"/config.json")
+        self.assertIn("commons-classics",[s["key"] for s in config["sites"]])
+        listing=self.get_json(self.tv+"/commons?wd=%E5%B0%8F%E7%8C%AB")
+        self.assertEqual(listing["total"],1)
+        key=listing["list"][0]["vod_id"]
+        detail=self.get_json(self.tv+"/commons?ids="+key)["list"][0]
+        self.assertIn("commons.wikimedia.org",detail["vod_content"])
+        play=self.get_json(self.tv+"/commons?play="+key)
+        self.assertTrue(play["url"].startswith("https://upload.wikimedia.org/"))
+        self.assertEqual(self.request("/api/state",True,{"revision":0,"config":{"sites":[],"commons_enabled":False}})[0],200)
+        self.assertEqual(self.request(self.tv+"/commons")[0],404)
+    def test_tmdb_metadata_only_and_no_key_disclosure(self):
+        self.assertEqual(self.request(self.tv+"/recommendations")[0],404)
+        self.server.recommendations.token="never-disclose-test"
+        config=self.get_json(self.tv+"/config.json")
+        self.assertIn("recommendations_url",config)
+        self.assertNotIn("never-disclose-test",json.dumps(config))
+        self.assertNotIn("never-disclose-test",json.dumps(self.get_json("/api/state",True)))
+        with patch.object(self.server.recommendations,"fetch",return_value={"results":[{"id":1,"title":"榜单片名","poster_path":"/abc.jpg","release_date":"2026-01-01","adult":False},{"id":2,"title":"不适合","adult":True}]}):
+            r=self.get_json(self.tv+"/recommendations?kind=movie")
+            self.assertEqual(len(r["list"]),1)
+            self.assertTrue(r["list"][0]["metadata_only"])
+            self.assertNotIn("vod_play_url",r["list"][0])
+            self.assertIn("TMDB",r["attribution"])
+        self.assertEqual(self.request(self.tv+"/recommendations?kind=person")[0],400)
 
     def test_reject_invalid_and_script_defaults(self):
         configs=[{"sites":[{"key":"home-library","type":1,"name":"fake","api":"https://example.com"}]},

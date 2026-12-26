@@ -34,12 +34,12 @@ final class CatalogClient {
         Category(String id,String name){this.id=id;this.name=name;}
     }
     static final class Film {
-        final Site site; final String id,title,pic,remarks,description,playFrom,playUrl;
+        final Site site; final String id,title,pic,remarks,description,playFrom,playUrl,originalTitle;
         Film(Site s,JSONObject o) {
             site=s;id=o.optString("vod_id");title=o.optString("vod_name","未命名");
             pic=resolve(s.api,o.optString("vod_pic"));
             remarks=o.optString("vod_remarks");description=o.optString("vod_content");
-            playFrom=o.optString("vod_play_from");playUrl=o.optString("vod_play_url");
+            playFrom=o.optString("vod_play_from");playUrl=o.optString("vod_play_url");originalTitle=o.optString("original_title");
         }
     }
     static final class Episode {
@@ -51,8 +51,8 @@ final class CatalogClient {
         Page(List<Category> c,List<Film> f,int page,int count){categories=c;films=f;this.page=page;pageCount=count;}
     }
     static final class Config {
-        final List<Site> sites; final int skipped;
-        Config(List<Site> sites,int skipped){this.sites=sites;this.skipped=skipped;}
+        final List<Site> sites; final int skipped; final String recommendations;
+        Config(List<Site> sites,int skipped,String recommendations){this.sites=sites;this.skipped=skipped;this.recommendations=recommendations;}
     }
 
     static boolean http(String value) {
@@ -81,8 +81,8 @@ final class CatalogClient {
     static byte[] bytes(String url,int limit) throws Exception {
         if(!http(url))throw new IOException("不支持此地址");
         HttpURLConnection c=(HttpURLConnection)URI.create(url).toURL().openConnection();
-        c.setConnectTimeout(5000);c.setReadTimeout(6000);c.setInstanceFollowRedirects(true);
-        c.setRequestProperty("Accept","*/*");c.setRequestProperty("User-Agent","HomeTheaterLite/0.2.0");
+        c.setConnectTimeout(5000);c.setReadTimeout(12000);c.setInstanceFollowRedirects(true);
+        c.setRequestProperty("Accept","*/*");c.setRequestProperty("User-Agent","HomeTheaterLite/0.3.0");
         try {
             int code=c.getResponseCode();
             if(code<200||code>=300)throw new IOException("HTTP "+code);
@@ -170,7 +170,7 @@ final class CatalogClient {
             sites.add(new Site(key,s.optString("name",key),api,type,s.optInt("searchable",1)==1));
         }
         if(sites.isEmpty())throw new IOException("没有兼容的点播源（type 0/1/4）");
-        return new Config(sites,skipped);
+        String rec=o.optString("recommendations_url");return new Config(sites,skipped,http(rec)?rec:"");
     }
     static Page page(Site s,String category,String keyword,int page) throws Exception {
         Map<String,String> params=new LinkedHashMap<>();
@@ -194,6 +194,23 @@ final class CatalogClient {
         }
         return result;
     }
+    static Page sourceHome(Site s) throws Exception {
+        Page result=page(s,"","",1);
+        if(result.films.isEmpty()&&!result.categories.isEmpty())
+            result=page(s,result.categories.get(0).id,"",1);
+        return result;
+    }
+    static final class Trending {
+        final List<Film> films; final boolean stale;
+        Trending(List<Film> films,boolean stale){this.films=films;this.stale=stale;}
+    }
+    static Trending trending(String endpoint,String kind) throws Exception {
+        Site metadata=new Site("tmdb-"+kind,kind.equals("tv")?"TMDB 热播剧集":"TMDB 热门电影",endpoint,9,false);
+        Map<String,String> params=new LinkedHashMap<>();params.put("kind",kind);
+        JSONObject data=get(endpoint,params);
+        if(data.optJSONArray("list")==null)throw new IOException("热榜暂无数据");
+        return new Trending(parsePage(metadata,data,1).films,data.optBoolean("stale",false));
+    }
     static Page parsePage(Site s,JSONObject o,int page) {
         List<Category> cats=new ArrayList<>();List<Film> films=new ArrayList<>();
         JSONArray a=o.optJSONArray("class");if(a!=null)for(int i=0;i<a.length();i++){
@@ -205,6 +222,7 @@ final class CatalogClient {
         return new Page(cats,films,page,Math.max(page,Math.min(10000,o.optInt("pagecount",page))));
     }
     static Film detail(Film summary) throws Exception {
+        if(summary.site.type==9)throw new IOException("热榜仅用于查找已授权片源");
         Map<String,String> params=new LinkedHashMap<>();params.put("ac",summary.site.type==0?"videolist":"detail");params.put("ids",summary.id);
         Page p=parsePage(summary.site,get(summary.site.api,params),1);
         if(p.films.isEmpty())throw new IOException("该影片无详情");
@@ -227,6 +245,7 @@ final class CatalogClient {
         return result;
     }
     static String playable(Site s,Episode episode) throws Exception {
+        if(s.type==9)throw new IOException("热榜仅提供影片信息");
         if(s.type==0||s.type==1){
             if(!http(episode.id))throw new IOException("当前线路不是直接 HTTP(S) 媒体地址");
             return episode.id;

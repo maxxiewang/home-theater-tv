@@ -11,6 +11,8 @@ import os
 import re
 import secrets
 import archive_catalog
+import commons_catalog
+from recommendations import Recommendations
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,7 +50,7 @@ def validate(document, allow_scripts=False):
     if not allow_scripts and any(config.get(k) for k in forbidden):
         raise ValueError("包含执行脚本、解析、代理等高级配置。默认禁用；仅可导入审核过的自有来源")
     safe_fields = {"key","name","type","api","searchable","quickSearch","filterable","changeable","categories","style","timeout","lang","indexs","hide","danmaku"}
-    seen = {RESERVED_KEY, archive_catalog.KEY}
+    seen = {RESERVED_KEY, archive_catalog.KEY, commons_catalog.KEY}
     for i, site in enumerate(sites):
         if not isinstance(site, dict):
             raise ValueError(f"第 {i+1} 个源必须是对象")
@@ -80,7 +82,7 @@ def validate(document, allow_scripts=False):
             lives[i] = {k: v for k,v in live.items() if k in {"name","url","epg","logo"}}
     # Preserve only supported top-level fields; no notices/remote appearance or proxy controls by default.
     keys = ("sites", "lives") + (forbidden + ("flags",) if allow_scripts else ())
-    return {k: config[k] for k in keys if k in config} | {"sites": sites, "archive_enabled": config.get("archive_enabled") is True}
+    return {k: config[k] for k in keys if k in config} | {"sites": sites, "archive_enabled": config.get("archive_enabled") is True, "commons_enabled": config.get("commons_enabled") is not False}
 
 
 class State:
@@ -213,25 +215,31 @@ class Library:
                 "list": [self.vod(k,p,base,False) for k,p in rows[start:start+page_size]]}
 
 
-def playback_config(state, base):
+def playback_config(state, base, recommendations=False):
     src = copy.deepcopy(state["config"])
     local = {"key": RESERVED_KEY, "name": "NAS 影视库", "type": 4, "api": f"{base}/vod", "searchable": 1, "quickSearch": 1, "filterable": 0}
     active = [s for s in src["sites"] if s["key"] not in state["disabled"]]
     if src.pop("archive_enabled", False):
         active.append({"key":archive_catalog.KEY,"name":"开放档案馆（公版标记）","type":4,
                        "api":f"{base}/archive","searchable":1,"quickSearch":1,"filterable":0})
-    return {**src, "sites": active + [local]}
+    if src.pop("commons_enabled", True):
+        active.append({"key":commons_catalog.KEY,"name":"开放经典电影","type":4,
+                       "api":f"{base}/commons","searchable":1,"quickSearch":1,"filterable":0})
+    result={**src,"sites":active+[local]}
+    if recommendations:result["recommendations_url"]=f"{base}/recommendations"
+    return result
 
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, state, library, password, public_base=""):
+    def __init__(self, address, state, library, password, public_base="", tmdb_token=""):
         if not password or len(password) < 12 or password == "change-this-to-a-long-unique-password":
             raise ValueError("ADMIN_PASSWORD 必须至少 12 个字符")
         if public_base and (not http_url(public_base) or urlsplit(public_base).path not in ("", "/") or urlsplit(public_base).query):
             raise ValueError("TV_BASE_URL 必须是 HTTP(S) 服务根地址")
         self.state, self.library, self.password = state, library, password
+        self.recommendations = Recommendations(tmdb_token)
         self.public_base = public_base.rstrip("/")
         super().__init__(address, Handler)
 
@@ -293,6 +301,7 @@ class Handler(BaseHTTPRequestHandler):
             doc["config_url"] = f"{self.base()}/{doc['token']}/config.json"
             doc["allow_scripts"] = self.server.state.allow_scripts
             doc["local_count"] = len(self.server.library.refresh())
+            doc["tmdb_configured"] = self.server.recommendations.enabled
             return self.json(doc)
         parts = path.path.strip("/").split("/")
         state = self.server.state.get()
@@ -300,7 +309,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"error":"Not found"}, 404)
         base = f"{self.base()}/{state['token']}"
         if parts[1:] == ["config.json"]:
-            return self.json(playback_config(state, base))
+            return self.json(playback_config(state, base, self.server.recommendations.enabled))
+        if parts[1:] == ["commons"] and state["config"].get("commons_enabled", True):
+            return self.json(commons_catalog.query(parse_qs(path.query)))
+        if parts[1:] == ["recommendations"] and self.server.recommendations.enabled:
+            kind = parse_qs(path.query).get("kind",["movie"])[0]
+            if kind not in ("movie","tv"):return self.json({"error":"Invalid category"},400)
+            try:return self.json(self.server.recommendations.get(kind))
+            except Exception:return self.json({"error":"TMDB 目录暂不可用"},502)
         if parts[1:] == ["archive"] and state["config"].get("archive_enabled"):
             try:
                 return self.json(archive_catalog.query(parse_qs(path.query)))
@@ -391,7 +407,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     state = State(os.environ.get("DATA_DIR", "/data"), os.environ.get("ALLOW_SCRIPT_SOURCES") == "1")
     library = Library(os.environ.get("MEDIA_DIR", "/media"))
-    server = Server((os.environ.get("BIND_HOST", "0.0.0.0"), int(os.environ.get("PORT", "8080"))), state, library, os.environ.get("ADMIN_PASSWORD",""), os.environ.get("TV_BASE_URL",""))
+    server = Server((os.environ.get("BIND_HOST", "0.0.0.0"), int(os.environ.get("PORT", "8080"))), state, library, os.environ.get("ADMIN_PASSWORD",""), os.environ.get("TV_BASE_URL",""), os.environ.get("TMDB_READ_TOKEN",""))
     print(f"Home Theater source manager listening on {server.server_port}", flush=True)
     server.serve_forever()
 

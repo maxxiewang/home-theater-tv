@@ -8,6 +8,7 @@ services:
     environment:
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}"
       TV_BASE_URL: "${TV_BASE_URL:-}"
+      TMDB_READ_TOKEN: "${TMDB_READ_TOKEN:-}"
       ALLOW_SCRIPT_SOURCES: "0"
     ports:
       - "3083:8080"

@@ -38,4 +38,15 @@ public class CatalogClientTest {
         try{CatalogClient.parseResponse("<!DOCTYPE rss [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><rss><list>&x;</list></rss>");fail();}
         catch(java.io.IOException expected){assertTrue(expected.getMessage().contains("DTD"));}
     }
+    @Test public void metadataOnlyCannotPlay() throws Exception {
+        CatalogClient.Site metadata=new CatalogClient.Site("tmdb-movie","TMDB","https://example.test/recommendations",9,false);
+        CatalogClient.Film f=new CatalogClient.Film(metadata,new JSONObject("{\"vod_id\":\"movie:1\",\"vod_name\":\"热榜\",\"original_title\":\"Film\"}"));
+        assertEquals("Film",f.originalTitle);
+        try{CatalogClient.detail(f);fail();}catch(java.io.IOException expected){}
+        try{CatalogClient.playable(metadata,new CatalogClient.Episode("播放","https://example.test/video.mp4",""));fail();}catch(java.io.IOException expected){}
+    }
+    @Test public void configSupportsOptionalMetadataEndpoint() throws Exception {
+        CatalogClient.Config cfg=CatalogClient.parseConfig(new JSONObject("{\"sites\":[{\"key\":\"a\",\"type\":4,\"api\":\"https://example.test/vod\"}],\"recommendations_url\":\"https://example.test/recommendations\"}"));
+        assertEquals("https://example.test/recommendations",cfg.recommendations);
+    }
 }
