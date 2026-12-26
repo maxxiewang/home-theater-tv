@@ -116,6 +116,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.wall.setOnLongClickListener(this::onWallEdit);
         mBinding.incognito.setOnClickListener(this::setIncognito);
         mBinding.vodHistory.setOnClickListener(this::onVodHistory);
+        mBinding.vodRefresh.setOnClickListener(this::onVodRefresh);
         mBinding.liveHistory.setOnClickListener(this::onLiveHistory);
         mBinding.wallDefault.setOnClickListener(this::setWallDefault);
         mBinding.wallRefresh.setOnClickListener(this::setWallRefresh);
@@ -207,6 +208,12 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
 
     private void onLiveHome(View view) {
         LiveDialog.create().action().show(this);
+    }
+
+    private void onVodRefresh(View view) {
+        Config selected = VodConfig.get().getConfig();
+        if (selected.isEmpty()) onVod(view);
+        else load(selected);
     }
 
     private void onVodHistory(View view) {

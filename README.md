@@ -1,3 +1,9 @@
+# 家庭影视 Home Theater
+
+本仓库基于 FongMi/TV 二次开发。第一版使用、NAS 片源管理与构建状态详见 [HOME-THEATER.md](HOME-THEATER.md)。
+
+---
+
 # 影視TV
 
 Android TV、手機、平板都能用，支援本地檔案與網址播放。

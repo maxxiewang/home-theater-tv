@@ -127,10 +127,8 @@ abstract class BaseConfig {
 
     private void completeLoad(int id, Config config, Callback callback) {
         if (config.equals(this.config)) config.update();
-        String notice = config.getNotice();
         App.post(() -> {
             if (taskId.get() != id) return;
-            Notify.show(notice);
             callback.success();
         });
     }

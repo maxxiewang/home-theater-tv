@@ -62,14 +62,11 @@ public class Updater {
     }
 
     public void start(FragmentActivity activity, boolean force) {
-        if (!force && !modulesChecked) {
-            modulesChecked = true;
-            Task.execute(this::checkModules);
-        }
-        if (force) {
-            Notify.show(R.string.update_check);
-            Setting.putUpdate(true);
-        }
+        // No unsolicited upstream app/module update prompts in Home Theater.
+        // A version check must be initiated by the viewer.
+        if (!force) return;
+        Notify.show(R.string.update_check);
+        Setting.putUpdate(true);
         if (!Setting.getUpdate()) return;
         if (downloading || paused || ready != null) {
             if (force) show(activity);

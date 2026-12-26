@@ -1,0 +1,24 @@
+name: home-theater
+services:
+  source-manager:
+    image: ghcr.io/maxxiewang/home-theater-tv-source-manager:latest
+    restart: unless-stopped
+    init: true
+    environment:
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:?Set your unique admin password}"
+      TV_BASE_URL: "${TV_BASE_URL:-}"
+      ALLOW_SCRIPT_SOURCES: "0"
+    ports:
+      - "3083:8080"
+    volumes:
+      - source-data:/data
+      - "${MEDIA_PATH:-./media}:/media:ro"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  source-data:
