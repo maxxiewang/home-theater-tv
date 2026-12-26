@@ -7,10 +7,17 @@ if sys.argv[2]=="home":
         assert expected in labels,(expected,joined)
     assert "推荐首页 ·" not in joined and "目录成功" not in joined,joined
     assert "远山来信" in joined or "潮汐边缘" in joined,joined
+    import re
+    def left(label):
+        n=next(n for n in root.iter("node") if n.attrib.get("text")==label)
+        return int(re.findall(r"\d+",n.attrib["bounds"])[0])
+    assert left("搜索") < left("首页") < left("电影") < left("剧集") < left("综艺"), joined
 elif sys.argv[2]=="history":
     assert "继续观看" in labels,joined
     assert "城市漫游者" in joined,joined
 elif sys.argv[2]=="detail":
     assert "播放线路" in labels,joined
     assert "第1集" in labels,joined
+elif sys.argv[2]=="search":
+    assert "6 部" in joined and "12 条" in joined and "2/2 源响应" in joined and "6 页" in joined,joined
 print(sys.argv[2],"native view assertions passed")

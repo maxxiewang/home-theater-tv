@@ -47,8 +47,12 @@ class Handler(BaseHTTPRequestHandler):
             rows=DATA
             if q.get("t"):rows=films(q["t"][0])
             if q.get("ids"):rows=[r for r in rows if r["vod_id"] in q["ids"][0].split(",")]
-            if q.get("wd"):rows=[r for r in rows if q["wd"][0] in r["vod_name"]]
-            obj={"class":[{"type_id":k,"type_name":v} for k,v in CATEGORIES.items()],"list":rows,"page":1,"pagecount":1}
+            page=int(q.get("pg",["1"])[0]);pagecount=1
+            if q.get("wd"):
+                if q["wd"][0]=="pageprobe":
+                    rows=DATA[(page-1)*2:page*2];pagecount=3
+                else:rows=[r for r in rows if q["wd"][0] in r["vod_name"]]
+            obj={"class":[{"type_id":k,"type_name":v} for k,v in CATEGORIES.items()],"list":rows,"page":page,"pagecount":pagecount}
             data=json.dumps(obj,ensure_ascii=False).encode();typ="application/json"
         else:self.send_error(404);return
         self.send_response(200);self.send_header("Content-Type",typ);self.send_header("Content-Length",str(len(data)));self.end_headers();self.wfile.write(data)

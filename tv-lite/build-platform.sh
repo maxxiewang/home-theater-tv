@@ -16,7 +16,7 @@ sed -e 's/<manifest xmlns:android=/<manifest package="com.maxxiewang.hometheater
 "$TOOLS/aapt2" compile --dir app/src/main/res -o "$OUT/res.zip"
 ASSET_ARGS=()
 if [[ -d app/src/main/assets ]]; then ASSET_ARGS=(-A app/src/main/assets); fi
-"$TOOLS/aapt2" link "${ASSET_ARGS[@]}" -I "$ANDROID" --manifest "$OUT/AndroidManifest.xml" --java "$OUT/gen"   --rename-manifest-package com.maxxiewang.hometheater.lite.platform --custom-package com.maxxiewang.hometheater.lite   --min-sdk-version 24 --target-sdk-version 34 --version-code 9 --version-name 0.9.0   -o "$OUT/unsigned.apk" "$OUT/res.zip"
+"$TOOLS/aapt2" link "${ASSET_ARGS[@]}" -I "$ANDROID" --manifest "$OUT/AndroidManifest.xml" --java "$OUT/gen"   --rename-manifest-package com.maxxiewang.hometheater.lite.platform --custom-package com.maxxiewang.hometheater.lite   --min-sdk-version 24 --target-sdk-version 34 --version-code 10 --version-name 0.9.1   -o "$OUT/unsigned.apk" "$OUT/res.zip"
 PACKAGE=app/src/main/java/com/maxxiewang/hometheater/lite
 # The same Activity and catalog implementation; only playback engine differs.
 javac -encoding UTF-8 --release 8 -classpath "$ANDROID" -d "$OUT/classes"   "$OUT/gen/com/maxxiewang/hometheater/lite/R.java" "$PACKAGE/CatalogClient.java"   "$PACKAGE/MainActivity.java" "$PACKAGE/DetailActivity.java" "$PACKAGE/Works.java" "$PACKAGE/HistoryStore.java" "$PACKAGE/PlaybackPrefs.java" "$PACKAGE/Favorites.java" "$PACKAGE/PairServer.java" "$PACKAGE/TmdbClient.java" "$PACKAGE/TvShelves.java" "$PACKAGE/SearchAssist.java" platform-player/QrCode.java platform-player/PlayerActivity.java

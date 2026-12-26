@@ -110,10 +110,11 @@ public class MainActivity extends Activity {
         root.setPadding(dp(24),dp(12),dp(20),dp(5));root.setClipChildren(false);root.setClipToPadding(false);
         sidebar=horizontal();sidebar.setGravity(Gravity.CENTER_VERTICAL);sidebar.setClipChildren(false);
         ImageView brand=new ImageView(this);brand.setImageResource(R.drawable.brand_lockup);brand.setScaleType(ImageView.ScaleType.FIT_CENTER);brand.setContentDescription("小迪影视");brand.setPadding(0,0,dp(13),0);sidebar.addView(brand,new LinearLayout.LayoutParams(dp(135),dp(42)));
+        searchNav=nav("搜索",()->showSearchAssist());
         homeButton=nav("首页",()->loadHome(false));
         nav("电影",()->loadHome(false,"电影"));nav("剧集",()->loadHome(false,"剧集"));nav("综艺",()->loadHome(false,"综艺"));
         View spacer=new View(this);sidebar.addView(spacer,new LinearLayout.LayoutParams(0,1,1));
-        searchNav=nav("搜索",()->showSearchAssist());settingsButton=nav("我的",this::showMy);
+        settingsButton=nav("我的",this::showMy);
         root.addView(sidebar,new LinearLayout.LayoutParams(-1,dp(48)));
         LinearLayout body=vertical();body.setClipChildren(false);body.setClipToPadding(false);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         screenTitle=text("首页",23);screenTitle.setTypeface(null,Typeface.BOLD);screenTitle.setPadding(dp(5),dp(5),0,dp(4));body.addView(screenTitle);
@@ -593,41 +594,50 @@ public class MainActivity extends Activity {
         searchMode=true;homeMode=false;composingSearch=false;stopSuggestions();searchingUi=true;rememberSearch(keyword);selectSection("搜索");int token=++generation;clearGrid();scroll.scrollTo(0,0);
         status.setText("跨 "+snapshot.size()+" 个片源搜索…");controls();
         io.execute(()->{
-            CompletionService<List<CatalogClient.Film>> cs=new ExecutorCompletionService<>(searchPool);
-            List<Future<List<CatalogClient.Film>>> pending=new ArrayList<>();
-            for(CatalogClient.Site site:snapshot)pending.add(cs.submit(()->{
-                if(dead||generation!=token)return Collections.emptyList();
-                return CatalogClient.page(site,"",keyword,1).films;
-            }));
-            java.util.Set<String> seen=new java.util.HashSet<>();
-            int finished=0,failed=0,shown=0;
+            CompletionService<SearchPage> cs=new ExecutorCompletionService<>(searchPool);
+            List<Future<SearchPage>> pending=new ArrayList<>();
+            for(CatalogClient.Site site:snapshot)pending.add(cs.submit(()->searchPage(site,keyword,1,token)));
+            SearchCoverage coverage=new SearchCoverage();
+            int finished=0;
             long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
             try{
                 while(finished<pending.size() && !dead && generation==token){
                     long left=end-System.nanoTime();if(left<=0)break;
-                    Future<List<CatalogClient.Film>> f=cs.poll(Math.min(left,TimeUnit.MILLISECONDS.toNanos(250)),TimeUnit.NANOSECONDS);
+                    Future<SearchPage> f=cs.poll(Math.min(left,TimeUnit.MILLISECONDS.toNanos(250)),TimeUnit.NANOSECONDS);
                     if(f==null)continue;
                     finished++;
-                    List<CatalogClient.Film> batch=new ArrayList<>();
+                    List<CatalogClient.Film> batch=Collections.emptyList();
                     try{
-                        for(CatalogClient.Film film:f.get()){
-                            if(shown<300 && batch.size()<40 && seen.add(film.site.key+"\u001f"+film.id)){
-                                batch.add(film);shown++;
-                            }
+                        SearchPage r=f.get();
+                        if(r.page==null)coverage.failed(r.site,r.number);
+                        else{
+                            SearchCoverage.Batch accepted=coverage.accept(r.site,r.number,r.page);
+                            batch=accepted.films;
+                            if(accepted.nextPage>0 && !dead && generation==token)
+                                pending.add(cs.submit(()->searchPage(r.site,keyword,accepted.nextPage,token)));
                         }
-                    }catch(Exception e){failed++;}
-                    final int complete=finished,errors=failed,total=shown;
+                    }catch(Exception ignored){/* canceled work is not a successful source */}
+                    final List<CatalogClient.Film> visible=batch;
+                    final String progress=coverage.status(snapshot.size(),false);
                     runOnUiThread(()->{if(!stale(token)){
-                        int width=cardWidth();
-                        for(CatalogClient.Film film:batch)appendFilm(film,"");
-                        status.setText("搜索："+keyword+" · "+cards.size()+" 部 / "+total+" 条 · "+(complete-errors)+"/"+snapshot.size()+" 源成功"+(errors>0?" · "+errors+" 源失败":"")+" · 搜索中");
+                        for(CatalogClient.Film film:visible)appendFilm(film,"");
+                        status.setText("搜索："+keyword+" · "+cards.size()+" 部 · "+progress);
                     }});
                 }
             }catch(InterruptedException e){Thread.currentThread().interrupt();}
             finally{for(Future<?> f:pending)if(!f.isDone())f.cancel(true);}
-            final int count=finished,errors=failed,total=shown;
-            runOnUiThread(()->{if(!stale(token)){sortUnified(keyword,true);status.setText("搜索："+keyword+" · "+cards.size()+" 部 / "+total+" 条 · "+(count-errors)+"/"+snapshot.size()+" 源成功"+(errors>0?" · "+errors+" 源失败":"")+(count<snapshot.size()?" · "+(snapshot.size()-count)+" 源超时":"")+(total==0?" · 暂无内容":"")+(total>=300?" · 已达300项上限":"")+" · 完成（每源首页）");}});
+            final String result=coverage.status(snapshot.size(),true);
+            runOnUiThread(()->{if(!stale(token)){sortUnified(keyword,true);status.setText("搜索："+keyword+" · "+cards.size()+" 部 · "+result);}});
         });
+    }
+    private static final class SearchPage{
+        final CatalogClient.Site site;final int number;final CatalogClient.Page page;
+        SearchPage(CatalogClient.Site site,int number,CatalogClient.Page page){this.site=site;this.number=number;this.page=page;}
+    }
+    private SearchPage searchPage(CatalogClient.Site site,String keyword,int page,int token){
+        if(dead||generation!=token)return new SearchPage(site,page,null);
+        try{return new SearchPage(site,page,CatalogClient.page(site,"",keyword,page));}
+        catch(Exception e){return new SearchPage(site,page,null);}
     }
     private void lookupRecommendation(CatalogClient.Film film){
         AlertDialog.Builder d=new AlertDialog.Builder(this).setTitle(film.title)
