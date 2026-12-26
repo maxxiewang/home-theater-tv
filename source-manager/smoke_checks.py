@@ -4,6 +4,8 @@ import json
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
+import archive_catalog
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -113,6 +115,26 @@ class Integration(unittest.TestCase):
         self.assertEqual((code,h["Content-Length"],data),(200,"32",b""))
         self.assertEqual(self.request(vod["vod_pic"].removeprefix(self.base))[2],b"poster")
         self.assertEqual(self.request(self.tv+"/media/unknown/../outside.mp4")[0],404)
+
+    def test_opt_in_archive_and_rights_checks(self):
+        self.assertEqual(self.request(self.tv+"/archive")[0],404)
+        fixture={"metadata":{"mediatype":"movies","collection":["silent_films"],"licenseurl":"https://creativecommons.org/publicdomain/mark/1.0/","title":"测试影片"},"files":[{"name":"sample.mp4"},{"name":"private.mp4","private":"true"},{"name":"../secret.mp4"}]}
+        self.assertEqual(self.request("/api/state",True,{"revision":0,"config":{"sites":[],"archive_enabled":True}})[0],200)
+        self.assertEqual([x["key"] for x in self.get_json(self.tv+"/config.json")["sites"]],["public-archive","home-library"])
+        def response(path):
+            if path.startswith("/advancedsearch.php?"):
+                self.assertIn("licenseurl",path)
+                return {"response":{"numFound":1,"docs":[{"identifier":"testmovie","title":"测试影片"}]}}
+            return fixture
+        with patch.object(archive_catalog,"get",side_effect=response):
+            self.assertEqual(self.get_json(self.tv+"/archive?wd=film")["total"],1)
+            self.assertEqual(self.get_json(self.tv+"/archive?ids=testmovie")["list"][0]["vod_play_url"],"版本1$testmovie|sample.mp4")
+            self.assertEqual(self.get_json(self.tv+"/archive?play=testmovie%7Csample.mp4")["url"],"https://archive.org/download/testmovie/sample.mp4")
+            self.assertEqual(self.get_json(self.tv+"/archive?play=testmovie%7Cprivate.mp4")["url"],"")
+            fixture["metadata"]["licenseurl"]="https://example.com/restricted"
+            self.assertEqual(self.get_json(self.tv+"/archive?ids=testmovie"),{"list":[]})
+            self.assertEqual(self.get_json(self.tv+"/archive?play=testmovie%7Csample.mp4")["url"],"")
+        self.assertEqual(State(self.root/"data").get()["config"]["archive_enabled"],True)
 
     def test_reject_invalid_and_script_defaults(self):
         configs=[{"sites":[{"key":"home-library","type":1,"name":"fake","api":"https://example.com"}]},

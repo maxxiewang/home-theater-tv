@@ -3,6 +3,12 @@ package com.maxxiewang.hometheater.lite;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
+import java.io.StringReader;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.xml.sax.InputSource;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -76,7 +82,7 @@ final class CatalogClient {
         if(!http(url))throw new IOException("不支持此地址");
         HttpURLConnection c=(HttpURLConnection)URI.create(url).toURL().openConnection();
         c.setConnectTimeout(5000);c.setReadTimeout(6000);c.setInstanceFollowRedirects(true);
-        c.setRequestProperty("Accept","*/*");c.setRequestProperty("User-Agent","HomeTheaterLite/0.1.0");
+        c.setRequestProperty("Accept","*/*");c.setRequestProperty("User-Agent","HomeTheaterLite/0.2.0");
         try {
             int code=c.getResponseCode();
             if(code<200||code>=300)throw new IOException("HTTP "+code);
@@ -95,8 +101,59 @@ final class CatalogClient {
     }
     static JSONObject get(String url,Map<String,String> params) throws Exception {
         String data=new String(bytes(makeUrl(url,params),MAX_RESPONSE),StandardCharsets.UTF_8);
-        return new JSONObject(data);
+        return parseResponse(data);
     }
+    // MacCMS XML: convert catalog and episode fields to the same internal JSON contract.
+    // Never resolve external entities or DTDs, including malicious imported XML.
+    static JSONObject parseResponse(String data) throws Exception {
+        data=data.trim();
+        if(data.startsWith("\uFEFF"))data=data.substring(1).trim();
+        if(!data.startsWith("<"))return new JSONObject(data);
+        if(data.toUpperCase(java.util.Locale.ROOT).contains("<!DOCTYPE") ||
+           data.toUpperCase(java.util.Locale.ROOT).contains("<!ENTITY"))
+            throw new IOException("XML 禁止 DTD/实体");
+        DocumentBuilderFactory factory=DocumentBuilderFactory.newInstance();
+        factory.setFeature("http://xml.org/sax/features/external-general-entities",false);
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities",false);
+        factory.setExpandEntityReferences(false);
+        Element root=factory.newDocumentBuilder().parse(new InputSource(new StringReader(data))).getDocumentElement();
+        JSONObject out=new JSONObject();JSONArray categories=new JSONArray(), films=new JSONArray();
+        Element cls=child(root,"class");
+        if(cls!=null)for(Element ty:children(cls,"ty"))categories.put(new JSONObject()
+            .put("type_id",ty.getAttribute("id")).put("type_name",ty.getTextContent()));
+        Element list=child(root,"list");
+        if(list!=null){
+            for(String key:new String[]{"page","pagecount","limit","total"}) {
+                String v=list.getAttribute(key);if(v.isEmpty()&&key.equals("pagecount"))v=list.getAttribute("pageCount");
+                if(!v.isEmpty())out.put(key,v);
+            }
+            for(Element video:children(list,"video")){
+                JSONObject item=new JSONObject();
+                String[][] fields={{"id","vod_id"},{"name","vod_name"},{"pic","vod_pic"},{"note","vod_remarks"},
+                   {"des","vod_content"},{"tid","type_id"},{"type","type_name"}};
+                for(String[] field:fields){Element v=child(video,field[0]);if(v!=null)item.put(field[1],v.getTextContent());}
+                Element dl=child(video,"dl");
+                if(dl!=null){
+                    List<String> flags=new ArrayList<>(),lines=new ArrayList<>();
+                    for(Element dd:children(dl,"dd")){
+                        flags.add(dd.getAttribute("flag"));lines.add(dd.getTextContent().trim());
+                    }
+                    item.put("vod_play_from",join(flags)).put("vod_play_url",join(lines));
+                }
+                films.put(item);
+            }
+        }
+        if(!root.getTagName().equals("rss")&&cls==null&&list==null)throw new IOException("不是兼容的 XML 影视目录");
+        return out.put("class",categories).put("list",films);
+    }
+    static String join(List<String> rows){return joinWith("$$$",rows);}
+    static String joinWith(String separator,List<String> rows){StringBuilder b=new StringBuilder();for(int i=0;i<rows.size();i++){if(i!=0)b.append(separator);b.append(rows.get(i));}return b.toString();}
+    static List<Element> children(Element parent,String name){
+        List<Element> result=new ArrayList<>();NodeList nodes=parent.getChildNodes();
+        for(int i=0;i<nodes.getLength();i++){Node n=nodes.item(i);if(n instanceof Element && n.getNodeName().equals(name))result.add((Element)n);}
+        return result;
+    }
+    static Element child(Element parent,String name){List<Element> found=children(parent,name);return found.isEmpty()?null:found.get(0);}
     static Config readConfig(String url) throws Exception {
         return parseConfig(get(url,Collections.emptyMap()));
     }
@@ -109,18 +166,33 @@ final class CatalogClient {
             JSONObject s=list.optJSONObject(i);
             if(s==null){skipped++;continue;}
             int type=s.optInt("type",-1);String api=s.optString("api"),key=s.optString("key");
-            if((type!=1&&type!=4)||!http(api)||key.isEmpty()||!keys.add(key)){skipped++;continue;}
+            if((type!=0&&type!=1&&type!=4)||!http(api)||key.isEmpty()||!keys.add(key)){skipped++;continue;}
             sites.add(new Site(key,s.optString("name",key),api,type,s.optInt("searchable",1)==1));
         }
-        if(sites.isEmpty())throw new IOException("没有兼容的 JSON 点播源（type 1/4）");
+        if(sites.isEmpty())throw new IOException("没有兼容的点播源（type 0/1/4）");
         return new Config(sites,skipped);
     }
     static Page page(Site s,String category,String keyword,int page) throws Exception {
         Map<String,String> params=new LinkedHashMap<>();
         if(!keyword.isEmpty()){params.put("wd",keyword);params.put("quick","false");params.put("pg",Integer.toString(page));}
-        else if(!category.isEmpty()){params.put("ac","detail");params.put("t",category);params.put("pg",Integer.toString(page));}
+        else if(!category.isEmpty()){params.put("ac",s.type==0?"videolist":"detail");params.put("t",category);params.put("pg",Integer.toString(page));}
         else if(s.type==4){params.put("filter","true");}
-        return parsePage(s,get(s.api,params),page);
+        JSONObject data=get(s.api,params);
+        if(data.optJSONArray("list")==null && data.optJSONArray("class")==null)
+            throw new IOException("接口没有有效影视目录");
+        Page result=parsePage(s,data,page);
+        if(!keyword.isEmpty() && s.type!=4 && !result.films.isEmpty() && result.films.get(0).pic.isEmpty()){
+            Map<String,String> details=new LinkedHashMap<>();details.put("ac",s.type==0?"videolist":"detail");
+            List<String> ids=new ArrayList<>();for(Film film:result.films){if(ids.size()>=40)break;ids.add(film.id);}
+            try{
+                details.put("ids",joinWith(",",ids));
+                Page expanded=parsePage(s,get(s.api,details),page);
+                Map<String,Film> byId=new LinkedHashMap<>();for(Film f:expanded.films)byId.put(f.id,f);
+                List<Film> merged=new ArrayList<>();for(Film f:result.films)merged.add(byId.containsKey(f.id)?byId.get(f.id):f);
+                result=new Page(result.categories,merged,result.page,result.pageCount);
+            } catch(Exception ignored){} // Search results remain available even if posters fail.
+        }
+        return result;
     }
     static Page parsePage(Site s,JSONObject o,int page) {
         List<Category> cats=new ArrayList<>();List<Film> films=new ArrayList<>();
@@ -133,7 +205,7 @@ final class CatalogClient {
         return new Page(cats,films,page,Math.max(page,Math.min(10000,o.optInt("pagecount",page))));
     }
     static Film detail(Film summary) throws Exception {
-        Map<String,String> params=new LinkedHashMap<>();params.put("ac","detail");params.put("ids",summary.id);
+        Map<String,String> params=new LinkedHashMap<>();params.put("ac",summary.site.type==0?"videolist":"detail");params.put("ids",summary.id);
         Page p=parsePage(summary.site,get(summary.site.api,params),1);
         if(p.films.isEmpty())throw new IOException("该影片无详情");
         return p.films.get(0);
@@ -155,7 +227,7 @@ final class CatalogClient {
         return result;
     }
     static String playable(Site s,Episode episode) throws Exception {
-        if(s.type==1){
+        if(s.type==0||s.type==1){
             if(!http(episode.id))throw new IOException("当前线路不是直接 HTTP(S) 媒体地址");
             return episode.id;
         }

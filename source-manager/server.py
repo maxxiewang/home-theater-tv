@@ -10,6 +10,7 @@ import mimetypes
 import os
 import re
 import secrets
+import archive_catalog
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -47,7 +48,7 @@ def validate(document, allow_scripts=False):
     if not allow_scripts and any(config.get(k) for k in forbidden):
         raise ValueError("包含执行脚本、解析、代理等高级配置。默认禁用；仅可导入审核过的自有来源")
     safe_fields = {"key","name","type","api","searchable","quickSearch","filterable","changeable","categories","style","timeout","lang","indexs","hide","danmaku"}
-    seen = {RESERVED_KEY}
+    seen = {RESERVED_KEY, archive_catalog.KEY}
     for i, site in enumerate(sites):
         if not isinstance(site, dict):
             raise ValueError(f"第 {i+1} 个源必须是对象")
@@ -79,7 +80,7 @@ def validate(document, allow_scripts=False):
             lives[i] = {k: v for k,v in live.items() if k in {"name","url","epg","logo"}}
     # Preserve only supported top-level fields; no notices/remote appearance or proxy controls by default.
     keys = ("sites", "lives") + (forbidden + ("flags",) if allow_scripts else ())
-    return {k: config[k] for k in keys if k in config} | {"sites": sites}
+    return {k: config[k] for k in keys if k in config} | {"sites": sites, "archive_enabled": config.get("archive_enabled") is True}
 
 
 class State:
@@ -216,6 +217,9 @@ def playback_config(state, base):
     src = copy.deepcopy(state["config"])
     local = {"key": RESERVED_KEY, "name": "NAS 影视库", "type": 4, "api": f"{base}/vod", "searchable": 1, "quickSearch": 1, "filterable": 0}
     active = [s for s in src["sites"] if s["key"] not in state["disabled"]]
+    if src.pop("archive_enabled", False):
+        active.append({"key":archive_catalog.KEY,"name":"开放档案馆（公版标记）","type":4,
+                       "api":f"{base}/archive","searchable":1,"quickSearch":1,"filterable":0})
     return {**src, "sites": active + [local]}
 
 
@@ -297,6 +301,11 @@ class Handler(BaseHTTPRequestHandler):
         base = f"{self.base()}/{state['token']}"
         if parts[1:] == ["config.json"]:
             return self.json(playback_config(state, base))
+        if parts[1:] == ["archive"] and state["config"].get("archive_enabled"):
+            try:
+                return self.json(archive_catalog.query(parse_qs(path.query)))
+            except Exception:
+                return self.json({"error":"开放档案馆网络或目录暂不可用"},502)
         if parts[1:] == ["vod"]:
             return self.json(self.server.library.query(parse_qs(path.query), base))
         if len(parts) >= 3 and parts[1] in ("media","poster"):

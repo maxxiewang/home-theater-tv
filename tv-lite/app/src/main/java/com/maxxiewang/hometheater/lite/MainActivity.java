@@ -38,7 +38,7 @@ import java.util.concurrent.TimeUnit;
 public class MainActivity extends Activity {
     private static final int BG=Color.rgb(16,24,33), PANEL=Color.rgb(34,49,63), ACCENT=Color.rgb(122,216,171), FG=Color.rgb(226,238,246);
     private final ExecutorService io=Executors.newFixedThreadPool(3);
-    private final ExecutorService searchPool=Executors.newFixedThreadPool(4);
+    private final ExecutorService searchPool=Executors.newFixedThreadPool(8);
     private final ExecutorService images=Executors.newFixedThreadPool(4);
     private final LruCache<String,Bitmap> cache=new LruCache<String,Bitmap>(16*1024*1024){
         @Override protected int sizeOf(String key,Bitmap b){return b.getByteCount();}
@@ -182,29 +182,49 @@ public class MainActivity extends Activity {
         String keyword=query.getText().toString().trim();if(keyword.isEmpty()){loadPage(category,1);return;}
         List<CatalogClient.Site> snapshot=new ArrayList<>();for(CatalogClient.Site site:sites)if(site.searchable)snapshot.add(site);
         if(snapshot.isEmpty()){status.setText("没有启用搜索的片源");return;}
-        searchMode=true;int token=++generation;status.setText("跨 "+snapshot.size()+" 个片源搜索…");controls();
+        searchMode=true;int token=++generation;grid.removeAllViews();scroll.scrollTo(0,0);
+        status.setText("跨 "+snapshot.size()+" 个片源搜索…");controls();
         io.execute(()->{
             CompletionService<List<CatalogClient.Film>> cs=new ExecutorCompletionService<>(searchPool);
             List<Future<List<CatalogClient.Film>>> pending=new ArrayList<>();
-            for(CatalogClient.Site site:snapshot)pending.add(cs.submit(()->CatalogClient.page(site,"",keyword,1).films));
-            List<CatalogClient.Film> results=new ArrayList<>();int finished=0,failed=0;
-            long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+            for(CatalogClient.Site site:snapshot)pending.add(cs.submit(()->{
+                if(dead||generation!=token)return Collections.emptyList();
+                return CatalogClient.page(site,"",keyword,1).films;
+            }));
+            java.util.Set<String> seen=new java.util.HashSet<>();
+            int finished=0,failed=0,shown=0;
+            long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
             try{
-                while(finished<pending.size()){
+                while(finished<pending.size() && !dead && generation==token){
                     long left=end-System.nanoTime();if(left<=0)break;
-                    Future<List<CatalogClient.Film>> f=cs.poll(left,TimeUnit.NANOSECONDS);if(f==null)break;
+                    Future<List<CatalogClient.Film>> f=cs.poll(Math.min(left,TimeUnit.MILLISECONDS.toNanos(250)),TimeUnit.NANOSECONDS);
+                    if(f==null)continue;
                     finished++;
-                    try{results.addAll(f.get());}catch(Exception e){failed++;}
+                    List<CatalogClient.Film> batch=new ArrayList<>();
+                    try{
+                        for(CatalogClient.Film film:f.get()){
+                            if(shown<300 && batch.size()<40 && seen.add(film.site.key+"\u001f"+film.id)){
+                                batch.add(film);shown++;
+                            }
+                        }
+                    }catch(Exception e){failed++;}
+                    final int complete=finished,errors=failed,total=shown;
+                    runOnUiThread(()->{if(!stale(token)){
+                        int width=cardWidth();
+                        for(CatalogClient.Film film:batch)grid.addView(card(film,width));
+                        status.setText("搜索："+keyword+" · "+total+" 项 · "+(complete-errors)+"/"+snapshot.size()+" 源成功"+(errors>0?" · "+errors+" 源失败":"")+" · 搜索中");
+                    }});
                 }
             }catch(InterruptedException e){Thread.currentThread().interrupt();}
             finally{for(Future<?> f:pending)if(!f.isDone())f.cancel(true);}
-            final int count=finished,errors=failed;List<CatalogClient.Film> limited=new ArrayList<>(results.subList(0,Math.min(results.size(),200)));
-            runOnUiThread(()->{if(!stale(token))display(limited,"搜索："+keyword+" · 返回 "+limited.size()+" 项 · "+(count-errors)+"/"+snapshot.size()+" 源成功"+(errors>0||count<snapshot.size()?"（部分源失败或超时）":""));});
+            final int count=finished,errors=failed,total=shown;
+            runOnUiThread(()->{if(!stale(token))status.setText("搜索："+keyword+" · "+total+" 项 · "+(count-errors)+"/"+snapshot.size()+" 源成功"+(errors>0?" · "+errors+" 源失败":"")+(count<snapshot.size()?" · "+(snapshot.size()-count)+" 源超时":"")+(total==0?" · 暂无内容":"")+(total>=300?" · 已达300项上限":"")+" · 完成（每源首页）");});
         });
     }
+    private int cardWidth(){return Math.max(dp(90),(getResources().getDisplayMetrics().widthPixels-dp(40+10*columns))/columns);}
     private void display(List<CatalogClient.Film> films,String label){
         grid.removeAllViews();status.setText(label+(films.isEmpty()?" · 暂无内容":""));
-        int width=Math.max(dp(90),(getResources().getDisplayMetrics().widthPixels-dp(40+10*columns))/columns);
+        int width=cardWidth();
         for(CatalogClient.Film film:films)grid.addView(card(film,width));
         scroll.scrollTo(0,0);controls();
     }

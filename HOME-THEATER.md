@@ -14,7 +14,7 @@
 
 ## 可独立构建的电视 Lite 预览
 
-为避免上游专有 AAR 阻塞首次测试，仓库增加 [tv-lite](tv-lite/README.md)。它是使用标准 Media3 的轻量电视客户端，独立包名，支持本后台及 type 1/4 JSON 来源、影视墙、分类、跨源搜索、线路和点播。原版 FongMi 二开代码仍保留。Lite 构建见 GitHub Actions 的 Home Theater Lite APK。
+为避免上游专有 AAR 阻塞首次测试，仓库增加 [tv-lite](tv-lite/README.md)。它是使用标准 Media3 的轻量电视客户端，独立包名，支持本后台及 type 0 XML、type 1/4 JSON 来源、影视墙、分类、跨源搜索、线路和点播。原版 FongMi 二开代码仍保留。Lite 构建见 GitHub Actions 的 Home Theater Lite APK。
 
 ## 电视 APK 改动
 
@@ -35,3 +35,15 @@ python3 smoke_checks.py
 测试覆盖身份验证、配置令牌、编辑并发、源顺序/禁用及持久化、远程脚本默认拒绝、分类/搜索/详情/播放接口、图片和 Range 下载、禁止访问越界媒体。NAS 配置和 Android APK 分离，更新源配置不需重打包。
 
 上游文档：<https://fongmi.github.io/TV/>。许可证见 LICENSE.md。
+
+
+## 0.2 聚合点播升级
+
+参考 [FongMi/TV 的 SiteApi](https://github.com/FongMi/TV/blob/fongmi/app/src/main/java/com/fongmi/android/tv/api/SiteApi.java) 的搜索、详情、播放契约，以及 [Meow TV](https://github.com/upchr/meow) 的统一来源管理思想。本项目采用原生 TV 客户端并发请求经用户授权的接口，不执行未知来源 JAR/JS/Python。
+
+- 后台「合并兼容点播源」可从已获授权的配置 JSON 筛出绝对 HTTP(S) 的 0/1/4 接口，保留原有配置；拒绝脚本、扩展、代理或重复项，预览跳过项，手动保存才生效。
+- Lite 0.2 新增 MacCMS RSS XML、兼容 XML 的 videolist 详情请求；从 8 个并发工作线程搜索，逐源呈现首屏结果，最多 300 项，每源最多 40 项，45 秒截止，显示成功与超时数量。同片名不同来源保留，方便换线。搜索覆盖不等于全站全部分页。
+- 后台可选启用 Internet Archive 公版标记默片目录（由上传者声明公版，不是对每个版本的独立权利认证；播放前核对）。固定 archive.org 的目录/详情 JSON API，只匹配 silent_films 集合与公版标记；电视直连外部媒体，NAS 不下载或转发视频。英文标题/作者检索；不提供最新商业影视库。若网络不通、项目受限或无 MP4，可能无法播放。
+- 不支持网页嗅探、DRM 绕过、未知脚本或账号凭据注入。商用平台的片库、会员、授权和广告不能由公开元数据 API 自动解决。
+
+配置：更新 NAS 镜像后，在 3083 的后台勾选「启用开放档案馆」，或导入你有权播放的源配置；保存后在电视刷新。旧 Lite 可以使用新增 Archive JSON 适配器，新 APK 才能使用 XML 与增量搜索。

@@ -5,9 +5,9 @@
 <h1>家庭影视 · 片源管理</h1><p>统一管理电视端配置。先在这里保存片源，再在电视端「设置 → 点播源配置」填一次下面的地址。之后只需保存后台配置并重新加载电视端配置。</p>
 <section><h2>电视配置地址</h2><div class="row"><input id="url" readonly aria-label="电视配置地址"><button id="copy">复制</button></div><p class="small">这个地址含有访问令牌，仅在可信局域网使用。不要公开分享、不要把后台映射到公网。</p><p id="summary"></p></section>
 <section><h2>片源列表</h2><p class="small">由上向下排列。可启用、禁用或移动源；与 FongMi 自选默认源设置相互独立。</p><table><thead><tr><th>名称 / 类型</th><th>服务地址</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table>
-<h2>添加 HTTP 接口</h2><div class="row"><input id="key" placeholder="唯一标识，如 library2" aria-label="唯一标识"><input id="name" placeholder="源名称" aria-label="源名称"><select id="kind" aria-label="源类型"><option value="1">JSON（1）</option><option value="0">XML（0）</option><option value="4">HTTP 扩展（4）</option></select></div><label>接口 URL<input id="api" placeholder="https://..."></label><button id="add">添加源</button>
+<h2>开放点播测试源</h2><p>开放档案馆公版标记默片（数量随目录变化，非最新商业影视；标记由上传者提供，需核对版本权利）。启用时仅查询档案馆目录，电视直接请求视频，不经 NAS 转发。</p><label><input type="checkbox" id="archiveEnabled" style="width:auto"> 启用开放档案馆</label><h2>添加 HTTP 接口</h2><div class="row"><input id="key" placeholder="唯一标识，如 library2" aria-label="唯一标识"><input id="name" placeholder="源名称" aria-label="源名称"><select id="kind" aria-label="源类型"><option value="1">JSON（1）</option><option value="0">XML（0）</option><option value="4">HTTP 扩展（4）</option></select></div><label>接口 URL<input id="api" placeholder="https://..."></label><button id="add">添加源</button>
 <p class="small">这里不抓取外站或执行第三方脚本。请仅使用你有权访问和播放的媒体接口。</p></section>
-<section><h2>导入现有配置</h2><p>粘贴一个完整的 TVBox/CatVod JSON（其中的 sites 应使用完整 URL），也可粘贴 sites 数组。导入将替换编辑区，未保存前不会改变电视配置。<span id="allow"></span></p><textarea id="import" spellcheck="false" aria-label="配置 JSON"></textarea><div class="row"><button id="importBtn">载入 JSON</button><button id="exportBtn">显示当前 JSON</button><button id="save" class="primary">保存并发布</button><button id="reload">丢弃编辑并刷新</button></div><p id="status" role="status"></p></section>
+<section><h2>导入现有配置</h2><p>粘贴一个完整的 TVBox/CatVod JSON（其中的 sites 应使用完整 URL），也可粘贴 sites 数组。导入将替换编辑区，未保存前不会改变电视配置。<span id="allow"></span></p><textarea id="import" spellcheck="false" aria-label="配置 JSON"></textarea><div class="row"><button id="importBtn">载入完整 JSON</button><button id="importCompatible">合并兼容点播源</button><button id="exportBtn">显示当前 JSON</button><button id="save" class="primary">保存并发布</button><button id="reload">丢弃编辑并刷新</button></div><p id="status" role="status"></p></section>
 <section><h2>本地媒体库</h2><p>自动读取只读挂载的媒体目录（支持 MP4、MKV 等）。将文件按电影、电视剧等文件夹整理；同名 JPG/PNG 或目录内 poster.jpg 可显示海报。无需登记每个本地文件，电视端搜索、分类和直接播放均通过本服务 API。</p></section>
 </main><script>
 "use strict";
@@ -17,7 +17,7 @@ function changed(){dirty=true;render();report('尚未保存。')}
 function button(label,action,disabled=false){const b=document.createElement('button');b.textContent=label;b.onclick=action;b.disabled=disabled;return b}
 function render(){
  if(!state)return;const rows=$('rows');rows.replaceChildren();
- const sites=state.config.sites;
+ const sites=state.config.sites;$('archiveEnabled').checked=!!state.config.archive_enabled;
  sites.forEach((s,i)=>{
   const tr=document.createElement('tr');const off=state.disabled.includes(s.key);if(off)tr.className='off';
   const label=document.createElement('td');label.textContent=s.name+' · '+s.type+' · '+s.key;
@@ -35,9 +35,26 @@ function render(){
 }
 async function load(){try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error('读取失败 '+r.status);state=await r.json();$('url').value=state.config_url;dirty=false;render();report('配置已加载。')}catch(e){report(e.message,true)}}
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('url').value);report('已复制。')}catch(e){$('url').select();report('地址已选中，请手动复制。')}};
-$('add').onclick=()=>{if(!state)return;const key=$('key').value.trim(),name=$('name').value.trim(),api=$('api').value.trim();if(!key||!name||!api||key==='home-library'||state.config.sites.some(s=>s.key===key)){report('请填写唯一 key、名称和 URL。',true);return}
+$('add').onclick=()=>{if(!state)return;const key=$('key').value.trim(),name=$('name').value.trim(),api=$('api').value.trim();if(!key||!name||!api||['home-library','public-archive'].includes(key)||state.config.sites.some(s=>s.key===key)){report('请填写唯一 key、名称和 URL。',true);return}
 state.config.sites.push({key,name,api,type:Number($('kind').value),searchable:1,quickSearch:1,filterable:0});['key','name','api'].forEach(k=>$(k).value='');changed()};
 $('importBtn').onclick=()=>{try{const obj=JSON.parse($('import').value);const config=Array.isArray(obj)?{...state.config,sites:obj}:obj;if(!config||!Array.isArray(config.sites)||config.sites.some(s=>!s||typeof s!=='object'))throw Error('缺少有效 sites 数组');state.config=config;state.disabled=[];changed()}catch(e){report(e.message,true)}};
+$('archiveEnabled').onchange=()=>{if(state){state.config.archive_enabled=$('archiveEnabled').checked;changed()}};
+$('importCompatible').onclick=()=>{try{
+ const obj=JSON.parse($('import').value),incoming=Array.isArray(obj)?obj:obj.sites;
+ if(!Array.isArray(incoming))throw Error('缺少 sites 数组；请打开具体子仓配置再复制内容');
+ const used=new Set(['home-library','public-archive',...state.config.sites.map(s=>s.key)]);
+ let count=0;const skipped=[];
+ for(const s of incoming){
+  if(!s||typeof s!=='object'){skipped.push('无效条目');continue}
+  let url;try{url=new URL(s.api)}catch(e){}
+  const compatible=[0,1,4].includes(s.type)&&url&&['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&!url.hash
+   &&typeof s.name==='string'&&s.name.trim()&&s.name.length<=100&&typeof s.key==='string'&&/^[\p{L}\p{N}_.:-]{1,100}$/u.test(s.key)
+   &&!['jar','playUrl','header','headers','ext','click'].some(k=>s[k]);
+  if(!compatible||used.has(s.key)||state.config.sites.length>=500){skipped.push(String(s.name||s.key||'未知源').slice(0,60));continue}
+  state.config.sites.push({key:s.key,name:s.name,type:s.type,api:s.api,searchable:s.searchable===0?0:1,filterable:0});used.add(s.key);count++;
+ }
+ changed();report('合并 '+count+' 个兼容接口，跳过 '+skipped.length+' 个（脚本、代理、相对地址或重复项）。'+(skipped.length?'\n'+skipped.slice(0,20).join('、'):'')+'\n注意：兼容不代表源可用或已获授权；请核对后保存。');
+}catch(e){report(e.message,true)}};
 $('exportBtn').onclick=()=>{$('import').value=JSON.stringify(state.config,null,2);report('当前待保存配置。')};
 $('reload').onclick=()=>{if(!dirty||confirm('放弃未保存修改？'))load()};
 $('save').onclick=async()=>{if(!state)return;const save=$('save');save.disabled=true;try{const r=await fetch('/api/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.revision,config:state.config,disabled:state.disabled})});const result=await r.json();if(!r.ok)throw Error(result.error||r.status);await load();report('已发布版本 '+result.revision+'。电视重新加载同一配置地址即可。')}catch(e){report(e.message,true)}finally{save.disabled=false}};

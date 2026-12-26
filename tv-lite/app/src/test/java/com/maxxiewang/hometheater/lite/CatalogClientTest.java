@@ -26,4 +26,16 @@ public class CatalogClientTest {
         assertEquals("http://example.test/vod?key=a&wd=%E6%B5%8B%E8%AF%95+%E7%94%B5%E5%BD%B1&pg=2",CatalogClient.makeUrl("http://example.test/vod?key=a",args));
         assertFalse(CatalogClient.http("file:///etc/passwd"));assertFalse(CatalogClient.http("http://user:password@example.com/"));assertTrue(CatalogClient.http("http://192.168.1.120:3083/"));
     }
+    @Test public void parsesMacCmsXmlAndDirectEpisode() throws Exception {
+        CatalogClient.Site s=new CatalogClient.Site("x","X","https://example.test/api",0,true);
+        String xml="<rss><class><ty id='1'>电影</ty></class><list page='1' pagecount='3'><video><id>9</id><name>测试影片</name><pic>/poster.png</pic><dl><dd flag='A'><![CDATA[播放$https://example.test/movie.m3u8]]></dd></dl></video></list></rss>";
+        CatalogClient.Page p=CatalogClient.parsePage(s,CatalogClient.parseResponse(xml),1);
+        assertEquals(3,p.pageCount);assertEquals("电影",p.categories.get(0).name);
+        assertEquals("测试影片",p.films.get(0).title);
+        assertEquals("https://example.test/movie.m3u8",CatalogClient.playable(s,CatalogClient.episodes(p.films.get(0)).get(0)));
+    }
+    @Test public void rejectsExternalEntityXml() throws Exception {
+        try{CatalogClient.parseResponse("<!DOCTYPE rss [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><rss><list>&x;</list></rss>");fail();}
+        catch(java.io.IOException expected){assertTrue(expected.getMessage().contains("DTD"));}
+    }
 }
