@@ -108,9 +108,7 @@ public class MainActivity extends Activity {
         next=button("下一页",v->{if(page<pageCount)loadPage(category,page+1);});
         footer.addView(prev);footer.addView(next);root.addView(footer);setContentView(root);
         controls();setup.requestFocus();
-        String saved=getPreferences(MODE_PRIVATE).getString("config","");
-        String local=getPreferences(MODE_PRIVATE).getString("local_json","");
-        if(!saved.isEmpty())loadConfig(saved,false);else if(!local.isEmpty())loadLocal(local,false);else configure();
+        loadStartupSources(false);
     }
 
     private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -238,9 +236,27 @@ public class MainActivity extends Activity {
             }catch(Exception e){api.setError("配置格式有误");}
         }));d.show();
     }
-    private void loadSaved(){
+    private void loadSaved(){loadStartupSources(true);}
+    // A public, authorized, credential-free config may be bundled at build time.
+    // User-selected preferences always win; a preset never silently replaces them.
+    private void loadStartupSources(boolean refresh){
         String value=getPreferences(MODE_PRIVATE).getString("config",""),local=getPreferences(MODE_PRIVATE).getString("local_json","");
-        if(!value.isEmpty())loadConfig(value,true);else if(!local.isEmpty())loadLocal(local,false);else configure();
+        if(!value.isEmpty()){loadConfig(value,refresh);return;}
+        if(!local.isEmpty()){loadLocal(local,false);return;}
+        try(InputStream in=getAssets().open("default-sources.json");ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>2*1024*1024)throw new java.io.IOException("预置配置大于 2MB");out.write(buf,0,n);}
+            String raw=new String(out.toByteArray(),StandardCharsets.UTF_8).trim();
+            if(!raw.isEmpty()){
+                // Require a concrete source list, not a multi-depot picker.
+                JSONObject doc=new JSONObject(raw);
+                if(doc.optJSONArray("sites")==null)throw new java.io.IOException("预置配置缺少 sites");
+                CatalogClient.parseConfig(doc);
+                loadLocal(raw,false);return;
+            }
+        }catch(java.io.FileNotFoundException missing){
+            // Generic/public builds may intentionally omit a preset.
+        }catch(Exception invalid){status.setText("预置配置无效，请使用配置片源");}
+        configure();
     }
     private void loadLocal(String raw,boolean save){
         int token=++generation;status.setText("正在导入片源…");

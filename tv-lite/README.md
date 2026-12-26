@@ -31,3 +31,7 @@
 - 兼容 TVBox/CatVod XML/JSON/type4 与 LunaTV `api_site` 目录；支持直接播放响应的 URL 数组、部分 MIME 提示与非机密 UA/Referer/Origin 请求头。不传递 Cookie、Authorization、未知头，不执行第三方 JAR/JS/Python 或网页解析。真实片源仍需用户拥有播放授权。
 - 榜单无需 NAS：有用户自己的 TMDB API Read Access Token 时直连官方 API 读电影/剧集热播、综艺人气榜与评分；Token 仅保存在电视本地，不进仓库。不配置时按已启用源命中次数提供多源推荐（不是全网热度）。对已经加载的作品提供年份、地区、评分筛选，区分 TMDB 和来源评分。未提供的数据不视为合格；榜单点击后仍需在授权源里查找播放。
 - 平台 VideoView 备用预览只做基础直连与同集换线，扫码界面显示手输 URL，自动连播及片头片尾等体验以标准 Media3 APK 为准。
+
+## APK 首次启动免配置
+
+构建者可将有权使用且可公开分发、无账号密码/API 密钥/个人令牌的直接 HTTP 点播配置保存为 `tv-lite/app/src/main/assets/default-sources.json`。配置必须包含 `sites` 数组（type 0/1/4），不使用多仓选择页、不包含 JAR/JS/Python 插件。安装后首次启动将直接加载预置源并进入推荐首页；用户在电视上已保存过的配置始终优先。刷新源会重新载入当前选择。未提供预置文件的通用公开包仍弹出正常的片源配置入口。请不要将个人订阅地址、认证信息或未经允许分发的数据源写入公开仓库/APK。
