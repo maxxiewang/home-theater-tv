@@ -39,7 +39,20 @@ jobs:
           if [ -z "$IMG" ]; then IMG='system-images;android-30;google_apis;x86_64'; fi
           printf '%s\n' "$IMG" | tee ui-preview/emulator-image.txt
           sdkmanager "$IMG"
-          echo no | avdmanager create avd --force --name xiaodi-tv --package "$IMG"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/xiaodi-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager list device > /tmp/avd-devices.txt
+          DEVICE=$(awk -F'"' '/id:.*tv_1080p/ {print $2; exit}' /tmp/avd-devices.txt)
+          if [ -n "$DEVICE" ]; then
+            avdmanager create avd --force --name xiaodi-tv --package "$IMG" --device "$DEVICE" --path "$ANDROID_AVD_HOME/xiaodi-tv.avd"
+          else
+            printf 'no\n' | avdmanager create avd --force --name xiaodi-tv --package "$IMG" --path "$ANDROID_AVD_HOME/xiaodi-tv.avd"
+          fi
+          ls -la "$ANDROID_AVD_HOME"
+          test -f "$ANDROID_AVD_HOME/xiaodi-tv.avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$ANDROID_AVD_HOME/xiaodi-tv.avd" "$(echo "$IMG" | cut -d';' -f2 | cut -d'-' -f2)" > "$ANDROID_AVD_HOME/xiaodi-tv.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | tee ui-preview/avds.txt
+          grep -Fx xiaodi-tv ui-preview/avds.txt
           df -h
           test -e /dev/kvm
           sudo chmod 666 /dev/kvm
