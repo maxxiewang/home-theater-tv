@@ -1,0 +1,43 @@
+name: Home Theater Platform Preview
+on:
+  push:
+    branches: [fongmi]
+    paths:
+      - 'tv-lite/platform-player/**'
+      - 'tv-lite/build-platform.sh'
+      - '.github/workflows/platform-apk.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  platform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - run: bash tv-lite/build-platform.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: home-theater-platform-preview
+          path: tv-lite/dist/*
+          if-no-files-found: error
+  publish:
+    needs: platform
+    if: github.ref == 'refs/heads/fongmi'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: home-theater-platform-preview
+          path: dist
+      - name: Publish installable preview
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "platform-v0.1.0-preview-${GITHUB_RUN_NUMBER}" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "家庭影视 Platform Preview ${GITHUB_RUN_NUMBER}" --notes "Android platform player fallback, not the Media3 client. Type 1/4 JSON direct sources. Test signing only."

@@ -10,3 +10,6 @@
 - Debug 预览 APK 仅供首次功能测试，安装不同签名时必须先卸载旧 debug 版；正式签名需独立保存。与 FongMi 完整二开版本包名不同，互不覆盖。
 
 构建：JDK 17，Android SDK 35，Gradle 8.9，`gradle -p tv-lite :app:testDebugUnitTest :app:assembleDebug`。
+
+### 无 Maven 依赖的备用安装包
+同目录 `build-platform.sh` 使用 Android SDK 的 aapt2、javac、d8 和 apksigner 构建；仅替换播放器为 Android 自带 VideoView。保留相同的目录、影视墙和接口代码，不依赖远程 Maven 仓库。它是另一款测试包 `com.maxxiewang.hometheater.lite.platform`，播放能力取决于设备内置解码器，不等同于 Media3/HLS/DASH 的完整支持。
